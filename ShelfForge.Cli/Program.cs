@@ -18,19 +18,13 @@ return command switch
     "analyze" => await AnalyzeCommandAsync(args),
     "analyze-content" => await AnalyzeContentCommandAsync(args),
     "inspect-css" => await InspectCssCommandAsync(args),
+    "normalize-css" => await NormalizeCssCommandAsync(args),
     "validate" => await ValidateCommandAsync(args),
     "normalize-cover" => await NormalizeCoverCommandAsync(args),
     "normalize-cover-batch" => await NormalizeCoverBatchCommandAsync(args),
     _ => PrintUnknownCommand(command)
 };
-
 #region Utiles
-
-static string FormatSize(uint? width, uint? height)
-{
-    if (width is null || height is null) return "[grey]N/A[/]";
-    return $"{width}x{height}";
-}
 
 static int GetIntOption(string[] args, string optionName, int defaultValue)
 {
@@ -70,6 +64,70 @@ static bool HasFlag(string[] args, string flagName)
     return args.Any(x => string.Equals(x, flagName, StringComparison.OrdinalIgnoreCase));
 }
 
+static string FormatSize(uint? width, uint? height)
+{
+    if (width is null || height is null) return "[grey]N/A[/]";
+    return $"{width}x{height}";
+}
+
+static string FormatRiskLevel(EpubContentRiskLevel riskLevel)
+{
+    return riskLevel switch
+    {
+        EpubContentRiskLevel.Low => "[green]Low[/]",
+        EpubContentRiskLevel.Medium => "[yellow]Medium[/]",
+        EpubContentRiskLevel.High => "[red]High[/]",
+        _ => Escape(riskLevel.ToString())
+    };
+}
+
+static string FormatProfileRecommendation(EpubContentProfileRecommendation recommendation)
+{
+    return recommendation switch
+    {
+        EpubContentProfileRecommendation.Standard => "[green]Standard[/]",
+        EpubContentProfileRecommendation.Conservative => "[yellow]Conservative[/]",
+        EpubContentProfileRecommendation.Skip => "[red]Skip[/]",
+        _ => Escape(recommendation.ToString())
+    };
+}
+
+static string FormatCoverSize(EpubAnalysisResult result)
+{
+    if (result.Cover?.Width is null || result.Cover.Height is null) return "[grey]N/A[/]";
+    return $"{result.Cover.Width}x{result.Cover.Height}";
+}
+
+static string FormatCssClassKind(EpubCssClassKind kind)
+{
+    return kind switch
+    {
+        EpubCssClassKind.Unknown => "[grey]Unknown[/]",
+        EpubCssClassKind.BodyOrContainer => "[blue]Container[/]",
+        EpubCssClassKind.Paragraph => "[green]Paragraph[/]",
+        EpubCssClassKind.Heading => "[purple]Heading[/]",
+        EpubCssClassKind.Emphasis => "[italic]Emphasis[/]",
+        EpubCssClassKind.Strong => "[bold]Strong[/]",
+        EpubCssClassKind.Underline => "[yellow]Underline[/]",
+        EpubCssClassKind.PageBreak => "[yellow]PageBreak[/]",
+        EpubCssClassKind.Image => "[blue]Image[/]",
+        EpubCssClassKind.Centered => "[cyan]Centered[/]",
+        EpubCssClassKind.Indent => "[cyan]Indent[/]",
+        EpubCssClassKind.Spacing => "[cyan]Spacing[/]",
+        _ => Escape(kind.ToString())
+    };
+}
+
+static string Escape(string? value)
+{
+    if (string.IsNullOrWhiteSpace(value)) return "[grey]N/A[/]";
+    return Markup.Escape(value);
+}
+
+#endregion
+
+#region Normalization
+
 static async Task<int> NormalizeCoverCommandAsync(string[] args)
 {
     if (args.Length < 3)
@@ -90,10 +148,7 @@ static async Task<int> NormalizeCoverCommandAsync(string[] args)
     };
 
     var normalizer = new EpubCoverNormalizer();
-    var result = await normalizer.NormalizeAsync(
-        inputPath,
-        outputPath,
-        options);
+    var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
 
     PrintCoverNormalizationResult(result);
 
@@ -165,7 +220,7 @@ static async Task<int> NormalizeCoverBatchCommandAsync(string[] args)
         AnsiConsole.MarkupLine("[red]Batch normalization did not return a result.[/]");
         return 2;
     }
-    
+
     PrintCoverBatchNormalizationResult(result);
     if (!string.IsNullOrWhiteSpace(reportPath))
     {
@@ -176,58 +231,35 @@ static async Task<int> NormalizeCoverBatchCommandAsync(string[] args)
     return result.HasErrors ? 2 : 0;
 }
 
-static string FormatRiskLevel(EpubContentRiskLevel riskLevel)
+static async Task<int> NormalizeCssCommandAsync(string[] args)
 {
-    return riskLevel switch
+    if (args.Length < 3)
     {
-        EpubContentRiskLevel.Low => "[green]Low[/]",
-        EpubContentRiskLevel.Medium => "[yellow]Medium[/]",
-        EpubContentRiskLevel.High => "[red]High[/]",
-        _ => Escape(riskLevel.ToString())
-    };
-}
+        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
+        PrintUsage();
+        return 1;
+    }
 
-static string FormatProfileRecommendation(EpubContentProfileRecommendation recommendation)
-{
-    return recommendation switch
+    var inputPath = args[1];
+    var outputPath = args[2];
+
+    var options = new EpubCssNormalizationOptions
     {
-        EpubContentProfileRecommendation.Standard => "[green]Standard[/]",
-        EpubContentProfileRecommendation.Conservative => "[yellow]Conservative[/]",
-        EpubContentProfileRecommendation.Skip => "[red]Skip[/]",
-        _ => Escape(recommendation.ToString())
+        StylesheetHref = GetStringOption(args, "--href", "Styles/shelfforge.css"),
+        PreserveExistingStylesheets = !HasFlag(args, "--replace"),
+        InjectAfterExistingStylesheets = !HasFlag(args, "--inject-before")
     };
-}
 
-static string FormatCoverSize(EpubAnalysisResult result)
-{
-    if (result.Cover?.Width is null || result.Cover.Height is null) return "[grey]N/A[/]";
-    return $"{result.Cover.Width}x{result.Cover.Height}";
-}
-
-static string FormatCssClassKind(EpubCssClassKind kind)
-{
-    return kind switch
+    if (!options.PreserveExistingStylesheets)
     {
-        EpubCssClassKind.Unknown => "[grey]Unknown[/]",
-        EpubCssClassKind.BodyOrContainer => "[blue]Container[/]",
-        EpubCssClassKind.Paragraph => "[green]Paragraph[/]",
-        EpubCssClassKind.Heading => "[purple]Heading[/]",
-        EpubCssClassKind.Emphasis => "[italic]Emphasis[/]",
-        EpubCssClassKind.Strong => "[bold]Strong[/]",
-        EpubCssClassKind.Underline => "[yellow]Underline[/]",
-        EpubCssClassKind.PageBreak => "[yellow]PageBreak[/]",
-        EpubCssClassKind.Image => "[blue]Image[/]",
-        EpubCssClassKind.Centered => "[cyan]Centered[/]",
-        EpubCssClassKind.Indent => "[cyan]Indent[/]",
-        EpubCssClassKind.Spacing => "[cyan]Spacing[/]",
-        _ => Escape(kind.ToString())
-    };
-}
+        AnsiConsole.MarkupLine("[yellow]--replace is not implemented yet. Existing stylesheets will still be preserved.[/]");
+    }
 
-static string Escape(string? value)
-{
-    if (string.IsNullOrWhiteSpace(value)) return "[grey]N/A[/]";
-    return Markup.Escape(value);
+    var normalizer = new EpubCssNormalizer();
+    var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
+
+    PrintCssNormalizationResult(result);
+    return result.HasErrors ? 2 : 0;
 }
 
 #endregion
@@ -819,6 +851,31 @@ static void PrintCssDirectorySummary(List<EpubCssAnalysisResult> results)
     AnsiConsole.MarkupLineInterpolated($"Total unused CSS classes: [grey]{results.Sum(x => x.UnusedCssClassCount)}[/]");
 }
 
+static void PrintCssNormalizationResult(EpubCssNormalizationResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge CSS Normalization[/]").RuleStyle("grey"));
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    table.AddRow("Input", Escape(result.InputPath));
+    table.AddRow("Output", Escape(result.OutputPath));
+    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    table.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("OPF Path", Escape(result.OpfPath));
+    table.AddRow("Stylesheet Path", Escape(result.StylesheetArchivePath));
+    table.AddRow("Manifest Updated", result.ManifestUpdated ? "[green]Yes[/]" : "[grey]No[/]");
+    table.AddRow("XHTML Resources", result.XhtmlResourceCount.ToString());
+    table.AddRow("Updated XHTML", result.UpdatedXhtmlCount.ToString());
+    table.AddRow("Already Linked XHTML", result.AlreadyLinkedXhtmlCount.ToString());
+
+    AnsiConsole.Write(table);
+
+    PrintDiagnostics(result.Diagnostics);
+}
+
 static void PrintEpubCheckMessages(List<EpubCheckMessage> messages)
 {
     if (messages.Count == 0)
@@ -1087,6 +1144,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
     AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover-batch <input-folder> <output-folder> [--width 1600] [--height 2560] [--quality 90] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
@@ -1095,6 +1153,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\"");

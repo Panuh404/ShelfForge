@@ -96,6 +96,7 @@ namespace ShelfForge.Validation.EpubCheck
                     epubPath));
 
                 result.ErrorMessage = "EPUB file not found.";
+                return;
             }
 
             if (string.IsNullOrWhiteSpace(options.EpubCheckPath))
@@ -105,6 +106,30 @@ namespace ShelfForge.Validation.EpubCheck
                     "EPUBCheck path/command is empty."));
 
                 result.ErrorMessage = "EPUBCheck path is empty.";
+                return;
+            }
+
+            if (IsJarPath(options.EpubCheckPath) && !File.Exists(options.EpubCheckPath))
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Error(
+                    "EPUBCHECK_JAR_NOT_FOUND",
+                    "The EPUBCheck jar file does not exist. Check the --epubcheck path.",
+                    options.EpubCheckPath));
+
+                result.ErrorMessage = "EPUBCheck jar not found.";
+                return;
+            }
+
+            if (LooksLikeFilePath(options.EpubCheckPath)
+                && !IsJarPath(options.EpubCheckPath)
+                && !File.Exists(options.EpubCheckPath))
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Error(
+                    "EPUBCHECK_COMMAND_NOT_FOUND",
+                    "The EPUBCheck executable path does not exist. If EPUBCheck is in PATH, pass only the command name.",
+                    options.EpubCheckPath));
+
+                result.ErrorMessage = "EPUBCheck command not found.";
             }
         }
 
@@ -163,6 +188,16 @@ namespace ShelfForge.Validation.EpubCheck
             {
                 // Temporary report cleanup failure should not fail validation.
             }
+        }
+
+        private static bool IsJarPath(string path)
+        {
+            return path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool LooksLikeFilePath(string path)
+        {
+            return path.Contains(Path.DirectorySeparatorChar) || path.Contains(Path.AltDirectorySeparatorChar) || Path.IsPathRooted(path);
         }
     }
 }

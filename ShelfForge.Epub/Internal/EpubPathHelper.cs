@@ -27,5 +27,33 @@
             if (lastSlashIndex < 0) return string.Empty;
             return archivePath[..lastSlashIndex];
         }
+
+        public static string GetRelativeArchivePath(string fromArchiveDirectory, string toArchivePath)
+        {
+            fromArchiveDirectory = NormalizeArchivePath(fromArchiveDirectory);
+            toArchivePath = NormalizeArchivePath(toArchivePath);
+
+            var fromParts = string.IsNullOrWhiteSpace(fromArchiveDirectory)
+                ? []
+                : fromArchiveDirectory.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+            var toParts = toArchivePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var commonLength = 0;
+
+            while (commonLength < fromParts.Length && commonLength < toParts.Length
+                   && string.Equals(fromParts[commonLength], toParts[commonLength], StringComparison.OrdinalIgnoreCase))
+            {
+                commonLength++;
+            }
+
+            var upLevels = fromParts.Length - commonLength;
+            var relativeParts = Enumerable
+                .Repeat("..", upLevels)
+                .Concat(toParts.Skip(commonLength))
+                .ToArray();
+
+            if (relativeParts.Length == 0) return Path.GetFileName(toArchivePath);
+            return string.Join('/', relativeParts);
+        }
     }
 }

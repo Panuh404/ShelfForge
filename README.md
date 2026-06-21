@@ -28,10 +28,10 @@ The project is currently in early development. The first goal is to build a safe
 * Batch cover normalization JSON report.
 * Conservative CSS normalization.
 * Basic XHTML repair.
+* Navigation inspection.
 
 ## Planned Features
 
-* Navigation inspection.
 * Navigation normalization.
 * Metadata normalization.
 * Filename suggestions.

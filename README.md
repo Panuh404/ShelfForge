@@ -2,35 +2,44 @@
 
 ShelfForge is a .NET-based EPUB manager and normalization utility focused on cleaning, validating, repairing, and standardizing ebook libraries.
 
-The project is currently in early development. The first goal is to build a safe CLI pipeline for analyzing EPUB files, validating them with EPUBCheck, normalizing covers, and later standardizing metadata, CSS, navigation, and chapter structure.
+The project is currently in early development. The first goal is to build a safe CLI pipeline for analyzing EPUB files, validating them with EPUBCheck, normalizing covers, repairing common EPUB/XHTML issues, and progressively standardizing metadata, CSS, navigation, chapter structure, and internal EPUB layout.
 
 ## Goals
 
-* Analyze EPUB structure and metadata.
+* Analyze EPUB structure, metadata, content, CSS, and navigation.
 * Validate EPUB files using EPUBCheck.
 * Normalize cover images to a consistent size.
+* Normalize EPUB styling with a conservative ShelfForge stylesheet.
+* Repair common XHTML validity problems.
 * Batch-process EPUB libraries safely.
 * Preserve original files by writing normalized copies.
 * Build toward a full desktop EPUB manager.
 
 ## Current Features
 
-* EPUB analysis.
+* EPUB structure analysis.
+* EPUB content analysis.
+* CSS inspection.
 * Cover detection.
 * Cover dimension inspection.
 * EPUBCheck validation wrapper.
 * Single EPUB cover normalization.
 * Batch cover normalization.
+* Batch cover normalization JSON report.
+* Conservative CSS normalization.
+* Basic XHTML repair.
 
 ## Planned Features
 
-* Batch JSON/CSV reports.
+* Navigation inspection.
+* Navigation normalization.
 * Metadata normalization.
 * Filename suggestions.
 * Standard EPUB folder structure.
-* CSS normalization.
-* Navigation normalization.
 * Chapter structure normalization.
+* Advanced XHTML repair.
+* Batch CSS/content normalization.
+* JSON/CSV reports for all batch operations.
 * SQLite library database.
 * Desktop UI.
 
@@ -43,7 +52,8 @@ The intended workflow is:
 ```text
 Analyze original
 Validate original
-Normalize copy
+Normalize cover/style into copy
+Repair XHTML if needed
 Validate output
 Review report
 ```
@@ -53,11 +63,39 @@ Review report
 ```bash
 dotnet run --project ShelfForge.Cli -- analyze "D:\Books"
 
-dotnet run --project ShelfForge.Cli -- validate "D:\Books\Book.epub" --epubcheck "C:\Tools\epubcheck\epubcheck.jar"
+dotnet run --project ShelfForge.Cli -- analyze-content "D:\Books"
+
+dotnet run --project ShelfForge.Cli -- inspect-css "D:\Books\Book.epub"
+
+dotnet run --project ShelfForge.Cli -- validate "D:\Books\Book.epub" --epubcheck "C:\Tools\epubcheck-5.3.0\epubcheck.jar"
 
 dotnet run --project ShelfForge.Cli -- normalize-cover "D:\Books\Book.epub" "D:\Books\Clean\Book.epub"
 
-dotnet run --project ShelfForge.Cli -- normalize-cover-batch "D:\Books\Input" "D:\Books\Output"
+dotnet run --project ShelfForge.Cli -- normalize-cover-batch "D:\Books\Input" "D:\Books\Output" --report "D:\Books\Reports\cover-normalization.json"
+
+dotnet run --project ShelfForge.Cli -- normalize-css "D:\Books\Book.epub" "D:\Books\Clean\Book - CSS.epub"
+
+dotnet run --project ShelfForge.Cli -- repair-xhtml "D:\Books\Clean\Book - CSS.epub" "D:\Books\Clean\Book - repaired.epub"
+```
+
+## Current Cleanup Pipeline
+
+For one EPUB:
+
+```bash
+dotnet run --project ShelfForge.Cli -- analyze "D:\Books\Input\Book.epub"
+
+dotnet run --project ShelfForge.Cli -- analyze-content "D:\Books\Input\Book.epub"
+
+dotnet run --project ShelfForge.Cli -- inspect-css "D:\Books\Input\Book.epub"
+
+dotnet run --project ShelfForge.Cli -- normalize-cover "D:\Books\Input\Book.epub" "D:\Books\Output\Book - cover.epub"
+
+dotnet run --project ShelfForge.Cli -- normalize-css "D:\Books\Output\Book - cover.epub" "D:\Books\Output\Book - cover-css.epub"
+
+dotnet run --project ShelfForge.Cli -- repair-xhtml "D:\Books\Output\Book - cover-css.epub" "D:\Books\Output\Book - repaired.epub"
+
+dotnet run --project ShelfForge.Cli -- validate "D:\Books\Output\Book - repaired.epub" --epubcheck "C:\Tools\epubcheck-5.3.0\epubcheck.jar"
 ```
 
 ## Project Structure
@@ -67,7 +105,7 @@ ShelfForge.Core
   Shared diagnostics and common models.
 
 ShelfForge.Epub
-  EPUB analysis, cover normalization, archive helpers, and future content normalization.
+  EPUB analysis, content analysis, CSS inspection, cover normalization, CSS normalization, XHTML repair, archive helpers, and future navigation/content normalization.
 
 ShelfForge.Validation
   EPUBCheck integration and validation models.

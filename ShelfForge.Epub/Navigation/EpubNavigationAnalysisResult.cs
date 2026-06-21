@@ -24,12 +24,16 @@ namespace ShelfForge.Epub.Navigation
         public int DuplicateTargetCount { get; set; }
         public int SpineItemsMissingFromNavigationCount { get; set; }
         public int NavigationEntriesOutsideSpineCount { get; set; }
+        public int SpineItemsCoveredByNavigationCount { get; set; }
+        public double DirectSpineNavigationCoveragePercent => SpineContentDocumentCount <= 0 ? 0 : SpineItemsCoveredByNavigationCount * 100.0 / SpineContentDocumentCount;
         public bool HasNavDocument => !string.IsNullOrWhiteSpace(NavDocumentPath);
         public bool HasNcx => !string.IsNullOrWhiteSpace(NcxPath);
         public bool HasAnyNavigation => HasNavDocument || HasNcx;
         
         public List<EpubSpineItemInfo> SpineItems { get; } = [];
         public List<EpubNavigationEntry> Entries { get; } = [];
+        public List<EpubSpineItemInfo> SpineItemsMissingFromNavigation { get; } = [];
+        public List<EpubNavigationEntry> NavigationEntriesOutsideSpine { get; } = [];
         public List<DiagnosticMessage> Diagnostics { get; } = [];
         
         public bool HasErrors => Diagnostics.Any(x => x.Severity == DiagnosticSeverity.Error);

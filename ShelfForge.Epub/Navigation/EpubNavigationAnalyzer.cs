@@ -446,8 +446,11 @@ namespace ShelfForge.Epub.Navigation
 
         private static void AnalyzeNavigationCoverage(ZipArchive archive, EpubNavigationAnalysisResult result)
         {
-            var spinePaths = result.SpineItems
+            var spineContentItems = result.SpineItems
                 .Where(IsXhtmlSpineItem)
+                .ToList();
+
+            var spinePaths = spineContentItems
                 .Select(x => x.ArchivePath)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -458,7 +461,6 @@ namespace ShelfForge.Epub.Navigation
             }
 
             result.MissingTargetCount = result.Entries.Count(x => !x.TargetExists);
-
             result.DuplicateTargetCount = result.Entries
                 .GroupBy(x => $"{x.Source}:{x.TargetWithFragment}", StringComparer.OrdinalIgnoreCase)
                 .Where(x => x.Count() > 1)
@@ -469,8 +471,16 @@ namespace ShelfForge.Epub.Navigation
                 .Select(x => x.TargetArchivePath)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            result.SpineItemsMissingFromNavigationCount = spinePaths.Count(x => !navigationTargetPaths.Contains(x));
-            result.NavigationEntriesOutsideSpineCount = result.Entries.Count(x => x.TargetExists && !x.TargetInSpine);
+            result.SpineItemsMissingFromNavigation.AddRange(spineContentItems
+                    .Where(x => !navigationTargetPaths.Contains(x.ArchivePath))
+                    .OrderBy(x => x.Order));
+            result.SpineItemsMissingFromNavigationCount = result.SpineItemsMissingFromNavigation.Count;
+            result.SpineItemsCoveredByNavigationCount = spineContentItems.Count - result.SpineItemsMissingFromNavigationCount;
+            result.NavigationEntriesOutsideSpine.AddRange(result.Entries
+                    .Where(x => x.TargetExists && !x.TargetInSpine)
+                    .OrderBy(x => x.SourcePath)
+                    .ThenBy(x => x.TargetArchivePath, StringComparer.OrdinalIgnoreCase));
+            result.NavigationEntriesOutsideSpineCount = result.NavigationEntriesOutsideSpine.Count;
 
             if (result.MissingTargetCount > 0)
             {

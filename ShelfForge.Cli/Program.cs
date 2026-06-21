@@ -28,6 +28,7 @@ return command switch
     "normalize-cover-batch" => await NormalizeCoverBatchCommandAsync(args),
     _ => PrintUnknownCommand(command)
 };
+
 #region Utiles
 
 static int GetIntOption(string[] args, string optionName, int defaultValue)
@@ -66,6 +67,11 @@ static string GetStringOption(string[] args, string optionName, string defaultVa
 static bool HasFlag(string[] args, string flagName)
 {
     return args.Any(x => string.Equals(x, flagName, StringComparison.OrdinalIgnoreCase));
+}
+
+static string FormatPercent(double value)
+{
+    return $"{value:0.##}%";
 }
 
 static string FormatSize(uint? width, uint? height)
@@ -991,6 +997,8 @@ static void PrintSingleNavigationAnalysisResult(EpubNavigationAnalysisResult res
     summary.AddRow("Manifest Items", result.ManifestItemCount.ToString());
     summary.AddRow("Spine Items", result.SpineItemCount.ToString());
     summary.AddRow("Spine Content Docs", result.SpineContentDocumentCount.ToString());
+    summary.AddRow("Spine Directly Covered", result.SpineItemsCoveredByNavigationCount.ToString());
+    summary.AddRow("Direct Coverage", FormatPercent(result.DirectSpineNavigationCoveragePercent));
     summary.AddRow("nav.xhtml Entries", result.NavDocumentEntryCount.ToString());
     summary.AddRow("NCX Entries", result.NcxEntryCount.ToString());
     summary.AddRow("Total Nav Entries", result.TotalNavigationEntryCount.ToString());
@@ -1002,6 +1010,38 @@ static void PrintSingleNavigationAnalysisResult(EpubNavigationAnalysisResult res
     AnsiConsole.Write(summary);
 
     PrintDiagnostics(result.Diagnostics);
+
+    var missingSpineItems = result.SpineItemsMissingFromNavigation
+        .Take(30)
+        .ToList();
+
+    if (missingSpineItems.Count > 0)
+    {
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine("[bold]Spine Items Not Directly Referenced By Navigation[/]");
+
+        var missingTable = new Table()
+            .Border(TableBorder.Rounded)
+            .AddColumn("Order")
+            .AddColumn("Path")
+            .AddColumn("Linear");
+
+        foreach (var item in missingSpineItems)
+        {
+            missingTable.AddRow(
+                item.Order.ToString(),
+                Escape(item.ArchivePath),
+                item.Linear ? "[green]Yes[/]" : "[yellow]No[/]");
+        }
+
+        AnsiConsole.Write(missingTable);
+
+        if (result.SpineItemsMissingFromNavigation.Count > missingSpineItems.Count)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[grey]Showing {missingSpineItems.Count} of {result.SpineItemsMissingFromNavigation.Count} missing spine items.[/]");
+        }
+    }
 
     var entries = result.Entries
         .Take(30)
@@ -1046,6 +1086,7 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
         .AddColumn("NCX")
         .AddColumn("Spine")
         .AddColumn("Entries")
+        .AddColumn("Coverage")
         .AddColumn("Missing")
         .AddColumn("Outside")
         .AddColumn("File");
@@ -1065,6 +1106,7 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
             result.HasNcx ? "[green]Yes[/]" : "[grey]No[/]",
             result.SpineContentDocumentCount.ToString(),
             result.TotalNavigationEntryCount.ToString(),
+            FormatPercent(result.DirectSpineNavigationCoveragePercent),
             result.MissingTargetCount.ToString(),
             result.NavigationEntriesOutsideSpineCount.ToString(),
             Escape(Path.GetFileName(result.FilePath)));

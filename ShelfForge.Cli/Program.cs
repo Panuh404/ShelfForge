@@ -1,5 +1,7 @@
 ﻿using ShelfForge.Core.Diagnostics;
 using ShelfForge.Epub.Analysis;
+using ShelfForge.Epub.Normalization;
+using ShelfForge.Validation.EpubCheck;
 using Spectre.Console;
 
 if (args.Length == 0)
@@ -12,8 +14,102 @@ var command = args[0].Trim().ToLowerInvariant();
 return command switch
 {
     "analyze" => await AnalyzeCommandAsync(args),
+    "validate" => await ValidateCommandAsync(args),
+    "normalize-cover" => await NormalizeCoverCommandAsync(args),
     _ => PrintUnknownCommand(command)
 };
+
+#region Utiles
+
+static string FormatSize(uint? width, uint? height)
+{
+    if (width is null || height is null) return "[grey]N/A[/]";
+    return $"{width}x{height}";
+}
+
+static int GetIntOption(string[] args, string optionName, int defaultValue)
+{
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (!string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase)) continue;
+
+        var valueIndex = i + 1;
+        if (valueIndex >= args.Length) return defaultValue;
+        if (int.TryParse(args[valueIndex], out var value)) return value;
+        return defaultValue;
+    }
+
+    return defaultValue;
+}
+
+static string GetStringOption(string[] args, string optionName, string defaultValue)
+{
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (!string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase))
+            continue;
+
+        var valueIndex = i + 1;
+        if (valueIndex >= args.Length) return defaultValue;
+
+        return string.IsNullOrWhiteSpace(args[valueIndex])
+            ? defaultValue
+            : args[valueIndex];
+    }
+
+    return defaultValue;
+}
+
+static bool HasFlag(string[] args, string flagName)
+{
+    return args.Any(x => string.Equals(x, flagName, StringComparison.OrdinalIgnoreCase));
+}
+
+static async Task<int> NormalizeCoverCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputPath = args[1];
+    var outputPath = args[2];
+
+    var options = new EpubCoverNormalizationOptions
+    {
+        TargetWidth = GetIntOption(args, "--width", 1600),
+        TargetHeight = GetIntOption(args, "--height", 2560),
+        JpegQuality = GetIntOption(args, "--quality", 90)
+    };
+
+    var normalizer = new EpubCoverNormalizer();
+    var result = await normalizer.NormalizeAsync(
+        inputPath,
+        outputPath,
+        options);
+
+    PrintCoverNormalizationResult(result);
+
+    return result.HasErrors ? 2 : 0;
+}
+
+static string FormatCoverSize(EpubAnalysisResult result)
+{
+    if (result.Cover?.Width is null || result.Cover.Height is null) return "[grey]N/A[/]";
+    return $"{result.Cover.Width}x{result.Cover.Height}";
+}
+
+static string Escape(string? value)
+{
+    if (string.IsNullOrWhiteSpace(value)) return "[grey]N/A[/]";
+    return Markup.Escape(value);
+}
+
+#endregion
+
+#region Analysis & Validation 
 
 static async Task<int> AnalyzeCommandAsync(string[] args)
 {
@@ -82,6 +178,194 @@ static async Task<int> AnalyzeDirectoryAsync(string directoryPath)
 
     PrintDirectorySummary(results);
     return results.Any(x => x.HasErrors) ? 2 : 0;
+}
+
+static async Task<int> ValidateCommandAsync(string[] args)
+{
+    if (args.Length < 2)
+    {
+        AnsiConsole.MarkupLine("[red]Missing path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var path = args[1];
+
+    var options = new EpubCheckOptions
+    {
+        EpubCheckPath = GetStringOption(args, "--epubcheck", "epubcheck"),
+        JavaPath = GetStringOption(args, "--java", "java"),
+        FailOnWarnings = HasFlag(args, "--fail-on-warnings") || HasFlag(args, "--failonwarnings")
+    };
+
+    if (File.Exists(path))
+    {
+        var runner = new EpubCheckRunner();
+        var result = await runner.ValidateAsync(path, options);
+
+        PrintSingleValidationResult(result);
+
+        return result.HasErrors ? 2 : 0;
+    }
+
+    if (Directory.Exists(path))
+        return await ValidateDirectoryAsync(path, options);
+
+    AnsiConsole.MarkupLineInterpolated($"[red]Path not found:[/] {path}");
+    return 1;
+}
+
+static async Task<int> ValidateDirectoryAsync(string directoryPath, EpubCheckOptions options)
+{
+    var files = Directory
+        .EnumerateFiles(directoryPath, "*.epub", SearchOption.AllDirectories)
+        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    if (files.Count == 0)
+    {
+        AnsiConsole.MarkupLine("[yellow]No EPUB files found.[/]");
+        return 0;
+    }
+
+    var runner = new EpubCheckRunner();
+    var results = new List<EpubCheckResult>();
+
+    await AnsiConsole
+        .Progress()
+        .Columns(
+        [
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        ])
+        .StartAsync(async context =>
+        {
+            var task = context.AddTask("Validating EPUB files", maxValue: files.Count);
+
+            foreach (var file in files)
+            {
+                var result = await runner.ValidateAsync(file, options);
+                results.Add(result);
+                task.Increment(1);
+            }
+        });
+
+    PrintValidationDirectorySummary(results);
+
+    return results.Any(x => x.HasErrors) ? 2 : 0;
+}
+
+#endregion
+
+
+#region Print
+
+static void PrintSingleValidationResult(EpubCheckResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge EPUBCheck Validation[/]").RuleStyle("grey"));
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    table.AddRow("File", Escape(result.FilePath));
+    table.AddRow("Tool", Escape(result.ToolPath));
+    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    table.AddRow("Valid", result.IsValid ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("Exit Code", result.ExitCode.ToString());
+    table.AddRow("Errors", result.ErrorCount.ToString());
+    table.AddRow("Warnings", result.WarningCount.ToString());
+
+    AnsiConsole.Write(table);
+
+    PrintDiagnostics(result.Diagnostics);
+    PrintEpubCheckMessages(result.Messages);
+}
+
+static void PrintValidationDirectorySummary(List<EpubCheckResult> results)
+{
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Status")
+        .AddColumn("Errors")
+        .AddColumn("Warnings")
+        .AddColumn("Exit")
+        .AddColumn("File");
+
+    foreach (var result in results)
+    {
+        var status = result.HasErrors
+            ? "[red]ERROR[/]"
+            : result.HasWarnings
+                ? "[yellow]WARN[/]"
+                : "[green]OK[/]";
+
+        table.AddRow(
+            status,
+            result.ErrorCount.ToString(),
+            result.WarningCount.ToString(),
+            result.ExitCode.ToString(),
+            Escape(Path.GetFileName(result.FilePath)));
+    }
+
+    AnsiConsole.Write(table);
+
+    var total = results.Count;
+    var valid = results.Count(x => x.IsValid);
+    var withWarnings = results.Count(x => x.HasWarnings && !x.HasErrors);
+    var withErrors = results.Count(x => x.HasErrors);
+    var warnings = results.Sum(x => x.WarningCount);
+    var errors = results.Sum(x => x.ErrorCount);
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{total}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Valid: [green]{valid}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With warnings: [yellow]{withWarnings}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With errors: [red]{withErrors}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total warnings: [yellow]{warnings}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total errors: [red]{errors}[/]");
+}
+
+static void PrintEpubCheckMessages(List<EpubCheckMessage> messages)
+{
+    if (messages.Count == 0)
+    {
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine("[green]No EPUBCheck messages.[/]");
+        return;
+    }
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLine("[bold]EPUBCheck Messages[/]");
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Severity")
+        .AddColumn("Code")
+        .AddColumn("Message")
+        .AddColumn("Location");
+
+    foreach (var message in messages)
+    {
+        var severity = message.Severity.ToUpperInvariant() switch
+        {
+            "FATAL" or "ERROR" => "[red]Error[/]",
+            "WARNING" => "[yellow]Warning[/]",
+            "INFO" or "HINT" or "USAGE" => "[grey]Info[/]",
+            _ => Escape(message.Severity)
+        };
+
+        table.AddRow(
+            severity,
+            Escape(message.Code),
+            Escape(message.Message),
+            Escape(message.DisplayLocation));
+    }
+
+    AnsiConsole.Write(table);
 }
 
 static void PrintSingleResult(EpubAnalysisResult result)
@@ -205,16 +489,27 @@ static void PrintDiagnostics(List<DiagnosticMessage> diagnostics)
     AnsiConsole.Write(table);
 }
 
-static string FormatCoverSize(EpubAnalysisResult result)
+static void PrintCoverNormalizationResult(EpubCoverNormalizationResult result)
 {
-    if (result.Cover?.Width is null || result.Cover.Height is null) return "[grey]N/A[/]";
-    return $"{result.Cover.Width}x{result.Cover.Height}";
-}
+    AnsiConsole.Write(new Rule("[bold]ShelfForge Cover Normalization[/]").RuleStyle("grey"));
 
-static string Escape(string? value)
-{
-    if (string.IsNullOrWhiteSpace(value)) return "[grey]N/A[/]";
-    return Markup.Escape(value);
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    table.AddRow("Input", Escape(result.InputPath));
+    table.AddRow("Output", Escape(result.OutputPath));
+    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    table.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("OPF Path", Escape(result.OpfPath));
+    table.AddRow("Cover Path", Escape(result.CoverArchivePath));
+    table.AddRow("Original Size", FormatSize(result.OriginalWidth, result.OriginalHeight));
+    table.AddRow("New Size", FormatSize(result.NewWidth, result.NewHeight));
+
+    AnsiConsole.Write(table);
+
+    PrintDiagnostics(result.Diagnostics);
 }
 
 static int PrintUnknownCommand(string command)
@@ -230,8 +525,14 @@ static void PrintUsage()
     AnsiConsole.WriteLine();
     AnsiConsole.WriteLine("Usage:");
     AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
+    AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
     AnsiConsole.WriteLine();
     AnsiConsole.WriteLine("Examples:");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\\Book.epub\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
 }
+
+#endregion
+

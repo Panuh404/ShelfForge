@@ -29,278 +29,7 @@ return command switch
     _ => PrintUnknownCommand(command)
 };
 
-#region Utiles
-
-static int GetIntOption(string[] args, string optionName, int defaultValue)
-{
-    for (var i = 0; i < args.Length; i++)
-    {
-        if (!string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase)) continue;
-
-        var valueIndex = i + 1;
-        if (valueIndex >= args.Length) return defaultValue;
-        if (int.TryParse(args[valueIndex], out var value)) return value;
-        return defaultValue;
-    }
-
-    return defaultValue;
-}
-
-static string GetStringOption(string[] args, string optionName, string defaultValue)
-{
-    for (var i = 0; i < args.Length; i++)
-    {
-        if (!string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase))
-            continue;
-
-        var valueIndex = i + 1;
-        if (valueIndex >= args.Length) return defaultValue;
-
-        return string.IsNullOrWhiteSpace(args[valueIndex])
-            ? defaultValue
-            : args[valueIndex];
-    }
-
-    return defaultValue;
-}
-
-static bool HasFlag(string[] args, string flagName)
-{
-    return args.Any(x => string.Equals(x, flagName, StringComparison.OrdinalIgnoreCase));
-}
-
-static string FormatPercent(double value)
-{
-    return $"{value:0.##}%";
-}
-
-static string FormatSize(uint? width, uint? height)
-{
-    if (width is null || height is null) return "[grey]N/A[/]";
-    return $"{width}x{height}";
-}
-
-static string FormatRiskLevel(EpubContentRiskLevel riskLevel)
-{
-    return riskLevel switch
-    {
-        EpubContentRiskLevel.Low => "[green]Low[/]",
-        EpubContentRiskLevel.Medium => "[yellow]Medium[/]",
-        EpubContentRiskLevel.High => "[red]High[/]",
-        _ => Escape(riskLevel.ToString())
-    };
-}
-
-static string FormatProfileRecommendation(EpubContentProfileRecommendation recommendation)
-{
-    return recommendation switch
-    {
-        EpubContentProfileRecommendation.Standard => "[green]Standard[/]",
-        EpubContentProfileRecommendation.Conservative => "[yellow]Conservative[/]",
-        EpubContentProfileRecommendation.Skip => "[red]Skip[/]",
-        _ => Escape(recommendation.ToString())
-    };
-}
-
-static string FormatCoverSize(EpubAnalysisResult result)
-{
-    if (result.Cover?.Width is null || result.Cover.Height is null) return "[grey]N/A[/]";
-    return $"{result.Cover.Width}x{result.Cover.Height}";
-}
-
-static string FormatCssClassKind(EpubCssClassKind kind)
-{
-    return kind switch
-    {
-        EpubCssClassKind.Unknown => "[grey]Unknown[/]",
-        EpubCssClassKind.BodyOrContainer => "[blue]Container[/]",
-        EpubCssClassKind.Paragraph => "[green]Paragraph[/]",
-        EpubCssClassKind.Heading => "[purple]Heading[/]",
-        EpubCssClassKind.Emphasis => "[italic]Emphasis[/]",
-        EpubCssClassKind.Strong => "[bold]Strong[/]",
-        EpubCssClassKind.Underline => "[yellow]Underline[/]",
-        EpubCssClassKind.PageBreak => "[yellow]PageBreak[/]",
-        EpubCssClassKind.Image => "[blue]Image[/]",
-        EpubCssClassKind.Centered => "[cyan]Centered[/]",
-        EpubCssClassKind.Indent => "[cyan]Indent[/]",
-        EpubCssClassKind.Spacing => "[cyan]Spacing[/]",
-        _ => Escape(kind.ToString())
-    };
-}
-
-static string Escape(string? value)
-{
-    if (string.IsNullOrWhiteSpace(value)) return "[grey]N/A[/]";
-    return Markup.Escape(value);
-}
-
-#endregion
-
-#region Normalization
-
-static async Task<int> NormalizeCoverCommandAsync(string[] args)
-{
-    if (args.Length < 3)
-    {
-        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
-        PrintUsage();
-        return 1;
-    }
-
-    var inputPath = args[1];
-    var outputPath = args[2];
-
-    var options = new EpubCoverNormalizationOptions
-    {
-        TargetWidth = GetIntOption(args, "--width", 1600),
-        TargetHeight = GetIntOption(args, "--height", 2560),
-        JpegQuality = GetIntOption(args, "--quality", 90)
-    };
-
-    var normalizer = new EpubCoverNormalizer();
-    var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
-
-    PrintCoverNormalizationResult(result);
-
-    return result.HasErrors ? 2 : 0;
-}
-
-static async Task<int> NormalizeCoverBatchCommandAsync(string[] args)
-{
-    if (args.Length < 3)
-    {
-        AnsiConsole.MarkupLine("[red]Missing input or output directory.[/]");
-        PrintUsage();
-        return 1;
-    }
-
-    var inputDirectory = args[1];
-    var outputDirectory = args[2];
-    var reportPath = GetStringOption(args, "--report", string.Empty);
-
-    var options = new EpubCoverBatchNormalizationOptions
-    {
-        CoverOptions = new EpubCoverNormalizationOptions
-        {
-            TargetWidth = GetIntOption(args, "--width", 1600),
-            TargetHeight = GetIntOption(args, "--height", 2560),
-            JpegQuality = GetIntOption(args, "--quality", 90)
-        },
-        Recursive = !HasFlag(args, "--no-recursive"),
-        Overwrite = HasFlag(args, "--overwrite"),
-        PreserveDirectoryStructure = !HasFlag(args, "--flat")
-    };
-
-    var normalizer = new EpubCoverBatchNormalizer();
-    EpubCoverBatchNormalizationResult? result = null;
-
-    await AnsiConsole
-        .Progress()
-        .Columns(
-        [
-            new TaskDescriptionColumn(),
-            new ProgressBarColumn(),
-            new PercentageColumn(),
-            new SpinnerColumn()
-        ])
-        .StartAsync(async context =>
-        {
-            var task = context.AddTask("Normalizing EPUB covers", maxValue: 100);
-
-            var progress = new Progress<EpubCoverBatchProgress>(value =>
-            {
-                task.Value = Math.Clamp(value.Percent, 0, 100);
-
-                var fileName = string.IsNullOrWhiteSpace(value.CurrentInputPath)
-                    ? string.Empty
-                    : Path.GetFileName(value.CurrentInputPath);
-
-                task.Description = $"Normalizing {value.CurrentIndex}/{value.TotalCount}: {fileName}";
-            });
-
-            result = await normalizer.NormalizeDirectoryAsync(
-                inputDirectory,
-                outputDirectory,
-                options,
-                progress);
-        });
-
-    if (result is null)
-    {
-        AnsiConsole.MarkupLine("[red]Batch normalization did not return a result.[/]");
-        return 2;
-    }
-
-    PrintCoverBatchNormalizationResult(result);
-    if (!string.IsNullOrWhiteSpace(reportPath))
-    {
-        await EpubCoverBatchReportWriter.WriteJsonAsync(result, reportPath);
-        AnsiConsole.MarkupLineInterpolated($"[green]Report written:[/] {reportPath}");
-    }
-
-    return result.HasErrors ? 2 : 0;
-}
-
-static async Task<int> NormalizeCssCommandAsync(string[] args)
-{
-    if (args.Length < 3)
-    {
-        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
-        PrintUsage();
-        return 1;
-    }
-
-    var inputPath = args[1];
-    var outputPath = args[2];
-
-    var options = new EpubCssNormalizationOptions
-    {
-        StylesheetHref = GetStringOption(args, "--href", "Styles/shelfforge.css"),
-        PreserveExistingStylesheets = !HasFlag(args, "--replace"),
-        InjectAfterExistingStylesheets = !HasFlag(args, "--inject-before")
-    };
-
-    if (!options.PreserveExistingStylesheets)
-    {
-        AnsiConsole.MarkupLine("[yellow]--replace is not implemented yet. Existing stylesheets will still be preserved.[/]");
-    }
-
-    var normalizer = new EpubCssNormalizer();
-    var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
-
-    PrintCssNormalizationResult(result);
-    return result.HasErrors ? 2 : 0;
-}
-
-static async Task<int> RepairXhtmlCommandAsync(string[] args)
-{
-    if (args.Length < 3)
-    {
-        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
-        PrintUsage();
-        return 1;
-    }
-
-    var inputPath = args[1];
-    var outputPath = args[2];
-
-    var options = new EpubXhtmlRepairOptions
-    {
-        AddMissingImageAlt = !HasFlag(args, "--no-alt"),
-        RepairBlockquoteInlineContent = !HasFlag(args, "--no-blockquote"),
-        DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
-    };
-
-    var repairer = new EpubXhtmlRepairer();
-    var result = await repairer.RepairAsync(inputPath, outputPath, options); 
-
-    PrintXhtmlRepairResult(result);
-    return result.HasErrors ? 2 : 0;
-}
-
-#endregion
-
-#region Analysis & Validation 
+#region Commands
 
 static async Task<int> AnalyzeCommandAsync(string[] args)
 {
@@ -328,6 +57,47 @@ static async Task<int> AnalyzeCommandAsync(string[] args)
 
     AnsiConsole.MarkupLineInterpolated($"[red]Path not found:[/] {path}");
     return 1;
+}
+
+static async Task<int> AnalyzeDirectoryAsync(string directoryPath)
+{
+    var files = Directory
+        .EnumerateFiles(directoryPath, "*.epub", SearchOption.AllDirectories)
+        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    if (files.Count == 0)
+    {
+        AnsiConsole.MarkupLine("[yellow]No EPUB files found.[/]");
+        return 0;
+    }
+
+    var analyzer = new EpubAnalyzer();
+    var results = new List<EpubAnalysisResult>();
+
+    await AnsiConsole
+        .Progress()
+        .Columns(
+        [
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        ])
+        .StartAsync(async context =>
+        {
+            var task = context.AddTask("Analyzing EPUB files", maxValue: files.Count);
+
+            foreach (var file in files)
+            {
+                var result = await analyzer.AnalyzeAsync(file);
+                results.Add(result);
+                task.Increment(1);
+            }
+        });
+
+    PrintDirectorySummary(results);
+    return results.Any(x => x.HasErrors) ? 2 : 0;
 }
 
 static async Task<int> AnalyzeContentCommandAsync(string[] args)
@@ -393,47 +163,6 @@ static async Task<int> AnalyzeContentDirectoryAsync(string directoryPath)
         });
 
     PrintContentAnalysisDirectorySummary(results);
-    return results.Any(x => x.HasErrors) ? 2 : 0;
-}
-
-static async Task<int> AnalyzeDirectoryAsync(string directoryPath)
-{
-    var files = Directory
-        .EnumerateFiles(directoryPath, "*.epub", SearchOption.AllDirectories)
-        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-        .ToList();
-
-    if (files.Count == 0)
-    {
-        AnsiConsole.MarkupLine("[yellow]No EPUB files found.[/]");
-        return 0;
-    }
-
-    var analyzer = new EpubAnalyzer();
-    var results = new List<EpubAnalysisResult>();
-
-    await AnsiConsole
-        .Progress()
-        .Columns(
-        [
-            new TaskDescriptionColumn(),
-            new ProgressBarColumn(),
-            new PercentageColumn(),
-            new SpinnerColumn()
-        ])
-        .StartAsync(async context =>
-        {
-            var task = context.AddTask("Analyzing EPUB files", maxValue: files.Count);
-
-            foreach (var file in files)
-            {
-                var result = await analyzer.AnalyzeAsync(file);
-                results.Add(result);
-                task.Increment(1);
-            }
-        });
-
-    PrintDirectorySummary(results);
     return results.Any(x => x.HasErrors) ? 2 : 0;
 }
 
@@ -570,6 +299,63 @@ static async Task<int> InspectNavigationDirectoryAsync(string directoryPath)
     return results.Any(x => x.HasErrors) ? 2 : 0;
 }
 
+static async Task<int> NormalizeCssCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputPath = args[1];
+    var outputPath = args[2];
+
+    var options = new EpubCssNormalizationOptions
+    {
+        StylesheetHref = GetStringOption(args, "--href", "Styles/shelfforge.css"),
+        PreserveExistingStylesheets = !HasFlag(args, "--replace"),
+        InjectAfterExistingStylesheets = !HasFlag(args, "--inject-before")
+    };
+
+    if (!options.PreserveExistingStylesheets)
+    {
+        AnsiConsole.MarkupLine("[yellow]--replace is not implemented yet. Existing stylesheets will still be preserved.[/]");
+    }
+
+    var normalizer = new EpubCssNormalizer();
+    var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
+
+    PrintCssNormalizationResult(result);
+    return result.HasErrors ? 2 : 0;
+}
+
+static async Task<int> RepairXhtmlCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputPath = args[1];
+    var outputPath = args[2];
+
+    var options = new EpubXhtmlRepairOptions
+    {
+        AddMissingImageAlt = !HasFlag(args, "--no-alt"),
+        RepairBlockquoteInlineContent = !HasFlag(args, "--no-blockquote"),
+        DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
+    };
+
+    var repairer = new EpubXhtmlRepairer();
+    var result = await repairer.RepairAsync(inputPath, outputPath, options);
+
+    PrintXhtmlRepairResult(result);
+    return result.HasErrors ? 2 : 0;
+}
+
 static async Task<int> ValidateCommandAsync(string[] args)
 {
     if (args.Length < 2)
@@ -647,14 +433,150 @@ static async Task<int> ValidateDirectoryAsync(string directoryPath, EpubCheckOpt
     return results.Any(x => x.HasErrors) ? 2 : 0;
 }
 
-#endregion
+static async Task<int> NormalizeCoverCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
+        PrintUsage();
+        return 1;
+    }
 
+    var inputPath = args[1];
+    var outputPath = args[2];
+
+    var options = new EpubCoverNormalizationOptions
+    {
+        TargetWidth = GetIntOption(args, "--width", 1600),
+        TargetHeight = GetIntOption(args, "--height", 2560),
+        JpegQuality = GetIntOption(args, "--quality", 90)
+    };
+
+    var normalizer = new EpubCoverNormalizer();
+    var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
+
+    PrintCoverNormalizationResult(result);
+
+    return result.HasErrors ? 2 : 0;
+}
+
+static async Task<int> NormalizeCoverBatchCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output directory.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputDirectory = args[1];
+    var outputDirectory = args[2];
+    var reportPath = GetStringOption(args, "--report", string.Empty);
+
+    var options = new EpubCoverBatchNormalizationOptions
+    {
+        CoverOptions = new EpubCoverNormalizationOptions
+        {
+            TargetWidth = GetIntOption(args, "--width", 1600),
+            TargetHeight = GetIntOption(args, "--height", 2560),
+            JpegQuality = GetIntOption(args, "--quality", 90)
+        },
+        Recursive = !HasFlag(args, "--no-recursive"),
+        Overwrite = HasFlag(args, "--overwrite"),
+        PreserveDirectoryStructure = !HasFlag(args, "--flat")
+    };
+
+    var normalizer = new EpubCoverBatchNormalizer();
+    EpubCoverBatchNormalizationResult? result = null;
+
+    await AnsiConsole
+        .Progress()
+        .Columns(
+        [
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        ])
+        .StartAsync(async context =>
+        {
+            var task = context.AddTask("Normalizing EPUB covers", maxValue: 100);
+
+            var progress = new Progress<EpubCoverBatchProgress>(value =>
+            {
+                task.Value = Math.Clamp(value.Percent, 0, 100);
+
+                var fileName = string.IsNullOrWhiteSpace(value.CurrentInputPath)
+                    ? string.Empty
+                    : Path.GetFileName(value.CurrentInputPath);
+
+                task.Description = $"Normalizing {value.CurrentIndex}/{value.TotalCount}: {fileName}";
+            });
+
+            result = await normalizer.NormalizeDirectoryAsync(
+                inputDirectory,
+                outputDirectory,
+                options,
+                progress);
+        });
+
+    if (result is null)
+    {
+        AnsiConsole.MarkupLine("[red]Batch normalization did not return a result.[/]");
+        return 2;
+    }
+
+    PrintCoverBatchNormalizationResult(result);
+    if (!string.IsNullOrWhiteSpace(reportPath))
+    {
+        await EpubCoverBatchReportWriter.WriteJsonAsync(result, reportPath);
+        AnsiConsole.MarkupLineInterpolated($"[green]Report written:[/] {reportPath}");
+    }
+
+    return result.HasErrors ? 2 : 0;
+}
+
+#endregion
 
 #region Print
 
-static void PrintSingleValidationResult(EpubCheckResult result)
+static void PrintUsage()
 {
-    AnsiConsole.Write(new Rule("[bold]ShelfForge EPUBCheck Validation[/]").RuleStyle("grey"));
+    AnsiConsole.WriteLine("ShelfForge");
+    AnsiConsole.WriteLine();
+    AnsiConsole.WriteLine("Usage:");
+    AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge inspect-navigation <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--default-alt <text>]");
+    AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
+    AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
+    AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
+    AnsiConsole.WriteLine("  shelfforge normalize-cover-batch <input-folder> <output-folder> [--width 1600] [--height 2560] [--quality 90] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
+    AnsiConsole.WriteLine();
+    AnsiConsole.WriteLine("Examples:");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-navigation \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- repair-xhtml \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\"");
+}
+
+static int PrintUnknownCommand(string command)
+{
+    AnsiConsole.MarkupLineInterpolated($"[red]Unknown command:[/] {command}");
+    PrintUsage();
+    return 1;
+}
+
+static void PrintSingleResult(EpubAnalysisResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge EPUB Analysis[/]").RuleStyle("grey"));
 
     var table = new Table()
         .Border(TableBorder.Rounded)
@@ -662,17 +584,76 @@ static void PrintSingleValidationResult(EpubCheckResult result)
         .AddColumn("Value");
 
     table.AddRow("File", Escape(result.FilePath));
-    table.AddRow("Tool", Escape(result.ToolPath));
     table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
-    table.AddRow("Valid", result.IsValid ? "[green]Yes[/]" : "[yellow]No[/]");
-    table.AddRow("Exit Code", result.ExitCode.ToString());
-    table.AddRow("Errors", result.ErrorCount.ToString());
-    table.AddRow("Warnings", result.WarningCount.ToString());
+    table.AddRow("Healthy", result.IsHealthy ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("Title", Escape(result.Title));
+    table.AddRow("Author", Escape(result.Author));
+    table.AddRow("Language", Escape(result.Language));
+    table.AddRow("Publisher", Escape(result.Publisher));
+    table.AddRow("EPUB Version", Escape(result.EpubVersion));
+    table.AddRow("Container", Escape(result.ContainerPath));
+    table.AddRow("OPF Path", Escape(result.OpfPath));
+    table.AddRow("Cover ID", Escape(result.Cover?.Id));
+    table.AddRow("Cover Href", Escape(result.Cover?.Href));
+    table.AddRow("Cover Path", Escape(result.Cover?.ArchivePath));
+    table.AddRow("Cover Media Type", Escape(result.Cover?.MediaType));
+    table.AddRow("Cover Size", FormatCoverSize(result));
+
+    AnsiConsole.Write(table);
+    PrintDiagnostics(result.Diagnostics);
+}
+
+static void PrintDirectorySummary(List<EpubAnalysisResult> results)
+{
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Status")
+        .AddColumn("Title")
+        .AddColumn("Author")
+        .AddColumn("Lang")
+        .AddColumn("Cover")
+        .AddColumn("Warnings")
+        .AddColumn("Errors")
+        .AddColumn("File");
+
+    foreach (var result in results)
+    {
+        var status = result.HasErrors
+            ? "[red]ERROR[/]"
+            : result.HasWarnings
+                ? "[yellow]WARN[/]"
+                : "[green]OK[/]";
+
+        var warningCount = result.Diagnostics.Count(x => x.Severity == DiagnosticSeverity.Warning);
+        var errorCount = result.Diagnostics.Count(x => x.Severity == DiagnosticSeverity.Error);
+
+        table.AddRow(
+            status,
+            Escape(result.Title),
+            Escape(result.Author),
+            Escape(result.Language),
+            FormatCoverSize(result),
+            warningCount.ToString(),
+            errorCount.ToString(),
+            Escape(Path.GetFileName(result.FilePath)));
+    }
 
     AnsiConsole.Write(table);
 
-    PrintDiagnostics(result.Diagnostics);
-    PrintEpubCheckMessages(result.Messages);
+    var total = results.Count;
+    var healthy = results.Count(x => x.IsHealthy);
+    var withWarnings = results.Count(x => x.HasWarnings && !x.HasErrors);
+    var withErrors = results.Count(x => x.HasErrors);
+    var warnings = results.Sum(x => x.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning));
+    var errors = results.Sum(x => x.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error));
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{total}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Healthy: [green]{healthy}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With warnings: [yellow]{withWarnings}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With errors: [red]{withErrors}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total warnings: [yellow]{warnings}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total errors: [red]{errors}[/]");
 }
 
 static void PrintSingleContentAnalysisResult(EpubContentAnalysisResult result)
@@ -776,50 +757,6 @@ static void PrintContentAnalysisDirectorySummary(List<EpubContentAnalysisResult>
     AnsiConsole.MarkupLineInterpolated($"Standard profile: [green]{standard}[/]");
     AnsiConsole.MarkupLineInterpolated($"Conservative profile: [yellow]{conservative}[/]");
     AnsiConsole.MarkupLineInterpolated($"Skip recommended: [red]{skip}[/]");
-}
-
-static void PrintValidationDirectorySummary(List<EpubCheckResult> results)
-{
-    var table = new Table()
-        .Border(TableBorder.Rounded)
-        .AddColumn("Status")
-        .AddColumn("Errors")
-        .AddColumn("Warnings")
-        .AddColumn("Exit")
-        .AddColumn("File");
-
-    foreach (var result in results)
-    {
-        var status = result.HasErrors
-            ? "[red]ERROR[/]"
-            : result.HasWarnings
-                ? "[yellow]WARN[/]"
-                : "[green]OK[/]";
-
-        table.AddRow(
-            status,
-            result.ErrorCount.ToString(),
-            result.WarningCount.ToString(),
-            result.ExitCode.ToString(),
-            Escape(Path.GetFileName(result.FilePath)));
-    }
-
-    AnsiConsole.Write(table);
-
-    var total = results.Count;
-    var valid = results.Count(x => x.IsValid);
-    var withWarnings = results.Count(x => x.HasWarnings && !x.HasErrors);
-    var withErrors = results.Count(x => x.HasErrors);
-    var warnings = results.Sum(x => x.WarningCount);
-    var errors = results.Sum(x => x.ErrorCount);
-
-    AnsiConsole.WriteLine();
-    AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{total}[/]");
-    AnsiConsole.MarkupLineInterpolated($"Valid: [green]{valid}[/]");
-    AnsiConsole.MarkupLineInterpolated($"With warnings: [yellow]{withWarnings}[/]");
-    AnsiConsole.MarkupLineInterpolated($"With errors: [red]{withErrors}[/]");
-    AnsiConsole.MarkupLineInterpolated($"Total warnings: [yellow]{warnings}[/]");
-    AnsiConsole.MarkupLineInterpolated($"Total errors: [red]{errors}[/]");
 }
 
 static void PrintSingleCssAnalysisResult(EpubCssAnalysisResult result)
@@ -952,31 +889,6 @@ static void PrintCssDirectorySummary(List<EpubCssAnalysisResult> results)
     AnsiConsole.MarkupLineInterpolated($"Total Calibre class references: [yellow]{results.Sum(x => x.CalibreClassReferenceCount)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Total missing CSS classes: [yellow]{results.Sum(x => x.MissingCssClassCount)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Total unused CSS classes: [grey]{results.Sum(x => x.UnusedCssClassCount)}[/]");
-}
-
-static void PrintCssNormalizationResult(EpubCssNormalizationResult result)
-{
-    AnsiConsole.Write(new Rule("[bold]ShelfForge CSS Normalization[/]").RuleStyle("grey"));
-
-    var table = new Table()
-        .Border(TableBorder.Rounded)
-        .AddColumn("Field")
-        .AddColumn("Value");
-
-    table.AddRow("Input", Escape(result.InputPath));
-    table.AddRow("Output", Escape(result.OutputPath));
-    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
-    table.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
-    table.AddRow("OPF Path", Escape(result.OpfPath));
-    table.AddRow("Stylesheet Path", Escape(result.StylesheetArchivePath));
-    table.AddRow("Manifest Updated", result.ManifestUpdated ? "[green]Yes[/]" : "[grey]No[/]");
-    table.AddRow("XHTML Resources", result.XhtmlResourceCount.ToString());
-    table.AddRow("Updated XHTML", result.UpdatedXhtmlCount.ToString());
-    table.AddRow("Already Linked XHTML", result.AlreadyLinkedXhtmlCount.ToString());
-
-    AnsiConsole.Write(table);
-
-    PrintDiagnostics(result.Diagnostics);
 }
 
 static void PrintSingleNavigationAnalysisResult(EpubNavigationAnalysisResult result)
@@ -1113,13 +1025,37 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
     }
 
     AnsiConsole.Write(table);
-
     AnsiConsole.WriteLine();
     AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{results.Count}[/]");
     AnsiConsole.MarkupLineInterpolated($"With nav.xhtml: [green]{results.Count(x => x.HasNavDocument)}[/]");
     AnsiConsole.MarkupLineInterpolated($"With toc.ncx: [green]{results.Count(x => x.HasNcx)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Missing targets: [yellow]{results.Sum(x => x.MissingTargetCount)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Spine docs missing from navigation: [yellow]{results.Sum(x => x.SpineItemsMissingFromNavigationCount)}[/]");
+}
+
+static void PrintCssNormalizationResult(EpubCssNormalizationResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge CSS Normalization[/]").RuleStyle("grey"));
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    table.AddRow("Input", Escape(result.InputPath));
+    table.AddRow("Output", Escape(result.OutputPath));
+    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    table.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("OPF Path", Escape(result.OpfPath));
+    table.AddRow("Stylesheet Path", Escape(result.StylesheetArchivePath));
+    table.AddRow("Manifest Updated", result.ManifestUpdated ? "[green]Yes[/]" : "[grey]No[/]");
+    table.AddRow("XHTML Resources", result.XhtmlResourceCount.ToString());
+    table.AddRow("Updated XHTML", result.UpdatedXhtmlCount.ToString());
+    table.AddRow("Already Linked XHTML", result.AlreadyLinkedXhtmlCount.ToString());
+
+    AnsiConsole.Write(table);
+
+    PrintDiagnostics(result.Diagnostics);
 }
 
 static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
@@ -1145,6 +1081,73 @@ static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
     AnsiConsole.Write(table);
 
     PrintDiagnostics(result.Diagnostics);
+}
+
+static void PrintSingleValidationResult(EpubCheckResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge EPUBCheck Validation[/]").RuleStyle("grey"));
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    table.AddRow("File", Escape(result.FilePath));
+    table.AddRow("Tool", Escape(result.ToolPath));
+    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    table.AddRow("Valid", result.IsValid ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("Exit Code", result.ExitCode.ToString());
+    table.AddRow("Errors", result.ErrorCount.ToString());
+    table.AddRow("Warnings", result.WarningCount.ToString());
+
+    AnsiConsole.Write(table);
+
+    PrintDiagnostics(result.Diagnostics);
+    PrintEpubCheckMessages(result.Messages);
+}
+
+static void PrintValidationDirectorySummary(List<EpubCheckResult> results)
+{
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Status")
+        .AddColumn("Errors")
+        .AddColumn("Warnings")
+        .AddColumn("Exit")
+        .AddColumn("File");
+
+    foreach (var result in results)
+    {
+        var status = result.HasErrors
+            ? "[red]ERROR[/]"
+            : result.HasWarnings
+                ? "[yellow]WARN[/]"
+                : "[green]OK[/]";
+
+        table.AddRow(
+            status,
+            result.ErrorCount.ToString(),
+            result.WarningCount.ToString(),
+            result.ExitCode.ToString(),
+            Escape(Path.GetFileName(result.FilePath)));
+    }
+
+    AnsiConsole.Write(table);
+
+    var total = results.Count;
+    var valid = results.Count(x => x.IsValid);
+    var withWarnings = results.Count(x => x.HasWarnings && !x.HasErrors);
+    var withErrors = results.Count(x => x.HasErrors);
+    var warnings = results.Sum(x => x.WarningCount);
+    var errors = results.Sum(x => x.ErrorCount);
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{total}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Valid: [green]{valid}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With warnings: [yellow]{withWarnings}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With errors: [red]{withErrors}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total warnings: [yellow]{warnings}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total errors: [red]{errors}[/]");
 }
 
 static void PrintEpubCheckMessages(List<EpubCheckMessage> messages)
@@ -1181,127 +1184,6 @@ static void PrintEpubCheckMessages(List<EpubCheckMessage> messages)
             Escape(message.Code),
             Escape(message.Message),
             Escape(message.DisplayLocation));
-    }
-
-    AnsiConsole.Write(table);
-}
-
-static void PrintSingleResult(EpubAnalysisResult result)
-{
-    AnsiConsole.Write(new Rule("[bold]ShelfForge EPUB Analysis[/]").RuleStyle("grey"));
-
-    var table = new Table()
-        .Border(TableBorder.Rounded)
-        .AddColumn("Field")
-        .AddColumn("Value");
-
-    table.AddRow("File", Escape(result.FilePath));
-    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
-    table.AddRow("Healthy", result.IsHealthy ? "[green]Yes[/]" : "[yellow]No[/]");
-    table.AddRow("Title", Escape(result.Title));
-    table.AddRow("Author", Escape(result.Author));
-    table.AddRow("Language", Escape(result.Language));
-    table.AddRow("Publisher", Escape(result.Publisher));
-    table.AddRow("EPUB Version", Escape(result.EpubVersion));
-    table.AddRow("Container", Escape(result.ContainerPath));
-    table.AddRow("OPF Path", Escape(result.OpfPath));
-    table.AddRow("Cover ID", Escape(result.Cover?.Id));
-    table.AddRow("Cover Href", Escape(result.Cover?.Href));
-    table.AddRow("Cover Path", Escape(result.Cover?.ArchivePath));
-    table.AddRow("Cover Media Type", Escape(result.Cover?.MediaType));
-    table.AddRow("Cover Size", FormatCoverSize(result));
-
-    AnsiConsole.Write(table);
-    PrintDiagnostics(result.Diagnostics);
-}
-
-static void PrintDirectorySummary(List<EpubAnalysisResult> results)
-{
-    var table = new Table()
-        .Border(TableBorder.Rounded)
-        .AddColumn("Status")
-        .AddColumn("Title")
-        .AddColumn("Author")
-        .AddColumn("Lang")
-        .AddColumn("Cover")
-        .AddColumn("Warnings")
-        .AddColumn("Errors")
-        .AddColumn("File");
-
-    foreach (var result in results)
-    {
-        var status = result.HasErrors
-            ? "[red]ERROR[/]"
-            : result.HasWarnings
-                ? "[yellow]WARN[/]"
-                : "[green]OK[/]";
-
-        var warningCount = result.Diagnostics.Count(x => x.Severity == DiagnosticSeverity.Warning);
-        var errorCount = result.Diagnostics.Count(x => x.Severity == DiagnosticSeverity.Error);
-
-        table.AddRow(
-            status,
-            Escape(result.Title),
-            Escape(result.Author),
-            Escape(result.Language),
-            FormatCoverSize(result),
-            warningCount.ToString(),
-            errorCount.ToString(),
-            Escape(Path.GetFileName(result.FilePath)));
-    }
-
-    AnsiConsole.Write(table);
-
-    var total = results.Count;
-    var healthy = results.Count(x => x.IsHealthy);
-    var withWarnings = results.Count(x => x.HasWarnings && !x.HasErrors);
-    var withErrors = results.Count(x => x.HasErrors);
-    var warnings = results.Sum(x => x.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning));
-    var errors = results.Sum(x => x.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error));
-
-    AnsiConsole.WriteLine();
-    AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{total}[/]");
-    AnsiConsole.MarkupLineInterpolated($"Healthy: [green]{healthy}[/]");
-    AnsiConsole.MarkupLineInterpolated($"With warnings: [yellow]{withWarnings}[/]");
-    AnsiConsole.MarkupLineInterpolated($"With errors: [red]{withErrors}[/]");
-    AnsiConsole.MarkupLineInterpolated($"Total warnings: [yellow]{warnings}[/]");
-    AnsiConsole.MarkupLineInterpolated($"Total errors: [red]{errors}[/]");
-}
-
-static void PrintDiagnostics(List<DiagnosticMessage> diagnostics)
-{
-    if (diagnostics.Count == 0)
-    {
-        AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine("[green]No diagnostics.[/]");
-        return;
-    }
-
-    AnsiConsole.WriteLine();
-    AnsiConsole.MarkupLine("[bold]Diagnostics[/]");
-
-    var table = new Table()
-        .Border(TableBorder.Rounded)
-        .AddColumn("Severity")
-        .AddColumn("Code")
-        .AddColumn("Message")
-        .AddColumn("Location");
-
-    foreach (var diagnostic in diagnostics)
-    {
-        var severity = diagnostic.Severity switch
-        {
-            DiagnosticSeverity.Info => "[grey]Info[/]",
-            DiagnosticSeverity.Warning => "[yellow]Warning[/]",
-            DiagnosticSeverity.Error => "[red]Error[/]",
-            _ => diagnostic.Severity.ToString()
-        };
-
-        table.AddRow(
-            severity,
-            Escape(diagnostic.Code),
-            Escape(diagnostic.Message),
-            Escape(diagnostic.Location));
     }
 
     AnsiConsole.Write(table);
@@ -1400,39 +1282,150 @@ static void PrintCoverBatchNormalizationResult(EpubCoverBatchNormalizationResult
     }
 }
 
-static int PrintUnknownCommand(string command)
+static void PrintDiagnostics(List<DiagnosticMessage> diagnostics)
 {
-    AnsiConsole.MarkupLineInterpolated($"[red]Unknown command:[/] {command}");
-    PrintUsage();
-    return 1;
-}
+    if (diagnostics.Count == 0)
+    {
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine("[green]No diagnostics.[/]");
+        return;
+    }
 
-static void PrintUsage()
-{
-    AnsiConsole.WriteLine("ShelfForge");
     AnsiConsole.WriteLine();
-    AnsiConsole.WriteLine("Usage:");
-    AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
-    AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
-    AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
-    AnsiConsole.WriteLine("  shelfforge inspect-navigation <file-or-folder>");
-    AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--default-alt <text>]");
-    AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
-    AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
-    AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
-    AnsiConsole.WriteLine("  shelfforge normalize-cover-batch <input-folder> <output-folder> [--width 1600] [--height 2560] [--quality 90] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
-    AnsiConsole.WriteLine();
-    AnsiConsole.WriteLine("Examples:");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-navigation \"D:\\Books\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- repair-xhtml \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\"");
+    AnsiConsole.MarkupLine("[bold]Diagnostics[/]");
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Severity")
+        .AddColumn("Code")
+        .AddColumn("Message")
+        .AddColumn("Location");
+
+    foreach (var diagnostic in diagnostics)
+    {
+        var severity = diagnostic.Severity switch
+        {
+            DiagnosticSeverity.Info => "[grey]Info[/]",
+            DiagnosticSeverity.Warning => "[yellow]Warning[/]",
+            DiagnosticSeverity.Error => "[red]Error[/]",
+            _ => diagnostic.Severity.ToString()
+        };
+
+        table.AddRow(
+            severity,
+            Escape(diagnostic.Code),
+            Escape(diagnostic.Message),
+            Escape(diagnostic.Location));
+    }
+
+    AnsiConsole.Write(table);
 }
 
 #endregion
 
+#region Utilities
+
+static int GetIntOption(string[] args, string optionName, int defaultValue)
+{
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (!string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase)) continue;
+
+        var valueIndex = i + 1;
+        if (valueIndex >= args.Length) return defaultValue;
+        if (int.TryParse(args[valueIndex], out var value)) return value;
+        return defaultValue;
+    }
+
+    return defaultValue;
+}
+
+static string GetStringOption(string[] args, string optionName, string defaultValue)
+{
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (!string.Equals(args[i], optionName, StringComparison.OrdinalIgnoreCase))
+            continue;
+
+        var valueIndex = i + 1;
+        if (valueIndex >= args.Length) return defaultValue;
+
+        return string.IsNullOrWhiteSpace(args[valueIndex])
+            ? defaultValue
+            : args[valueIndex];
+    }
+
+    return defaultValue;
+}
+
+static bool HasFlag(string[] args, string flagName)
+{
+    return args.Any(x => string.Equals(x, flagName, StringComparison.OrdinalIgnoreCase));
+}
+
+static string FormatPercent(double value)
+{
+    return $"{value:0.##}%";
+}
+
+static string FormatSize(uint? width, uint? height)
+{
+    if (width is null || height is null) return "[grey]N/A[/]";
+    return $"{width}x{height}";
+}
+
+static string FormatRiskLevel(EpubContentRiskLevel riskLevel)
+{
+    return riskLevel switch
+    {
+        EpubContentRiskLevel.Low => "[green]Low[/]",
+        EpubContentRiskLevel.Medium => "[yellow]Medium[/]",
+        EpubContentRiskLevel.High => "[red]High[/]",
+        _ => Escape(riskLevel.ToString())
+    };
+}
+
+static string FormatProfileRecommendation(EpubContentProfileRecommendation recommendation)
+{
+    return recommendation switch
+    {
+        EpubContentProfileRecommendation.Standard => "[green]Standard[/]",
+        EpubContentProfileRecommendation.Conservative => "[yellow]Conservative[/]",
+        EpubContentProfileRecommendation.Skip => "[red]Skip[/]",
+        _ => Escape(recommendation.ToString())
+    };
+}
+
+static string FormatCoverSize(EpubAnalysisResult result)
+{
+    if (result.Cover?.Width is null || result.Cover.Height is null) return "[grey]N/A[/]";
+    return $"{result.Cover.Width}x{result.Cover.Height}";
+}
+
+static string FormatCssClassKind(EpubCssClassKind kind)
+{
+    return kind switch
+    {
+        EpubCssClassKind.Unknown => "[grey]Unknown[/]",
+        EpubCssClassKind.BodyOrContainer => "[blue]Container[/]",
+        EpubCssClassKind.Paragraph => "[green]Paragraph[/]",
+        EpubCssClassKind.Heading => "[purple]Heading[/]",
+        EpubCssClassKind.Emphasis => "[italic]Emphasis[/]",
+        EpubCssClassKind.Strong => "[bold]Strong[/]",
+        EpubCssClassKind.Underline => "[yellow]Underline[/]",
+        EpubCssClassKind.PageBreak => "[yellow]PageBreak[/]",
+        EpubCssClassKind.Image => "[blue]Image[/]",
+        EpubCssClassKind.Centered => "[cyan]Centered[/]",
+        EpubCssClassKind.Indent => "[cyan]Indent[/]",
+        EpubCssClassKind.Spacing => "[cyan]Spacing[/]",
+        _ => Escape(kind.ToString())
+    };
+}
+
+static string Escape(string? value)
+{
+    if (string.IsNullOrWhiteSpace(value)) return "[grey]N/A[/]";
+    return Markup.Escape(value);
+}
+
+#endregion

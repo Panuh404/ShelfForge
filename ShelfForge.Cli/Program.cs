@@ -16,6 +16,7 @@ return command switch
     "analyze" => await AnalyzeCommandAsync(args),
     "validate" => await ValidateCommandAsync(args),
     "normalize-cover" => await NormalizeCoverCommandAsync(args),
+    "normalize-cover-batch" => await NormalizeCoverBatchCommandAsync(args),
     _ => PrintUnknownCommand(command)
 };
 
@@ -91,6 +92,76 @@ static async Task<int> NormalizeCoverCommandAsync(string[] args)
         options);
 
     PrintCoverNormalizationResult(result);
+
+    return result.HasErrors ? 2 : 0;
+}
+
+static async Task<int> NormalizeCoverBatchCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output directory.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputDirectory = args[1];
+    var outputDirectory = args[2];
+
+    var options = new EpubCoverBatchNormalizationOptions
+    {
+        CoverOptions = new EpubCoverNormalizationOptions
+        {
+            TargetWidth = GetIntOption(args, "--width", 1600),
+            TargetHeight = GetIntOption(args, "--height", 2560),
+            JpegQuality = GetIntOption(args, "--quality", 90)
+        },
+        Recursive = !HasFlag(args, "--no-recursive"),
+        Overwrite = HasFlag(args, "--overwrite"),
+        PreserveDirectoryStructure = !HasFlag(args, "--flat")
+    };
+
+    var normalizer = new EpubCoverBatchNormalizer();
+    EpubCoverBatchNormalizationResult? result = null;
+
+    await AnsiConsole
+        .Progress()
+        .Columns(
+        [
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        ])
+        .StartAsync(async context =>
+        {
+            var task = context.AddTask("Normalizing EPUB covers", maxValue: 100);
+
+            var progress = new Progress<EpubCoverBatchProgress>(value =>
+            {
+                task.Value = Math.Clamp(value.Percent, 0, 100);
+
+                var fileName = string.IsNullOrWhiteSpace(value.CurrentInputPath)
+                    ? string.Empty
+                    : Path.GetFileName(value.CurrentInputPath);
+
+                task.Description = $"Normalizing {value.CurrentIndex}/{value.TotalCount}: {fileName}";
+            });
+
+            result = await normalizer.NormalizeDirectoryAsync(
+                inputDirectory,
+                outputDirectory,
+                options,
+                progress);
+        });
+
+    if (result is null)
+    {
+        AnsiConsole.MarkupLine("[red]Batch normalization did not return a result.[/]");
+        return 2;
+    }
+
+    PrintCoverBatchNormalizationResult(result);
 
     return result.HasErrors ? 2 : 0;
 }
@@ -512,6 +583,76 @@ static void PrintCoverNormalizationResult(EpubCoverNormalizationResult result)
     PrintDiagnostics(result.Diagnostics);
 }
 
+static void PrintCoverBatchNormalizationResult(EpubCoverBatchNormalizationResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge Batch Cover Normalization[/]").RuleStyle("grey"));
+
+    var summary = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    summary.AddRow("Input Directory", Escape(result.InputDirectory));
+    summary.AddRow("Output Directory", Escape(result.OutputDirectory));
+    summary.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    summary.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
+    summary.AddRow("Total", result.TotalCount.ToString());
+    summary.AddRow("Normalized", $"[green]{result.NormalizedCount}[/]");
+    summary.AddRow("Skipped", $"[yellow]{result.SkippedCount}[/]");
+    summary.AddRow("Failed", $"[red]{result.FailedCount}[/]");
+
+    AnsiConsole.Write(summary);
+
+    PrintDiagnostics(result.Diagnostics);
+
+    if (result.Items.Count == 0)
+        return;
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Status")
+        .AddColumn("Original")
+        .AddColumn("New")
+        .AddColumn("File")
+        .AddColumn("Output");
+
+    foreach (var item in result.Items)
+    {
+        var status = item.Status switch
+        {
+            EpubCoverBatchItemStatus.Normalized => "[green]OK[/]",
+            EpubCoverBatchItemStatus.Skipped => "[yellow]SKIP[/]",
+            EpubCoverBatchItemStatus.Failed => "[red]FAIL[/]",
+            _ => Escape(item.Status.ToString())
+        };
+
+        table.AddRow(
+            status,
+            FormatSize(item.OriginalWidth, item.OriginalHeight),
+            FormatSize(item.NewWidth, item.NewHeight),
+            Escape(Path.GetFileName(item.InputPath)),
+            Escape(item.OutputPath));
+    }
+
+    AnsiConsole.Write(table);
+
+    var failedItems = result.Items
+        .Where(x => x.Status == EpubCoverBatchItemStatus.Failed)
+        .ToList();
+
+    if (failedItems.Count == 0)
+        return;
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLine("[bold red]Failed Items[/]");
+
+    foreach (var item in failedItems)
+    {
+        AnsiConsole.MarkupLineInterpolated($"[red]{Markup.Escape(Path.GetFileName(item.InputPath))}[/]: {Markup.Escape(item.ErrorMessage ?? "Unknown error")}");
+        PrintDiagnostics(item.Diagnostics);
+    }
+}
+
 static int PrintUnknownCommand(string command)
 {
     AnsiConsole.MarkupLineInterpolated($"[red]Unknown command:[/] {command}");
@@ -527,11 +668,13 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
+    AnsiConsole.WriteLine("  shelfforge normalize-cover-batch <input-folder> <output-folder> [--width 1600] [--height 2560] [--quality 90] [--overwrite] [--no-recursive] [--flat]");
     AnsiConsole.WriteLine();
     AnsiConsole.WriteLine("Examples:");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\"");
 }
 
 #endregion

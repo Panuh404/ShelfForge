@@ -510,7 +510,7 @@ namespace ShelfForge.Epub.Navigation
             {
                 result.Diagnostics.Add(DiagnosticMessage.Info(
                     "NAVIGATION_ENTRIES_OUTSIDE_SPINE",
-                    $"Detected {result.NavigationEntriesOutsideSpineCount} navigation entrie(s) pointing to files outside the spine.",
+                    $"Detected {result.NavigationEntriesOutsideSpineCount} navigation entry/entries pointing to files outside the spine.",
                     result.OpfPath));
             }
         }

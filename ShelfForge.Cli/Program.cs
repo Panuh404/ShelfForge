@@ -21,6 +21,7 @@ return command switch
     "analyze-content" => await AnalyzeContentCommandAsync(args),
     "inspect-css" => await InspectCssCommandAsync(args),
     "inspect-navigation" => await InspectNavigationCommandAsync(args),
+    "normalize-navigation" => await NormalizeNavigationCommandAsync(args),
     "normalize-css" => await NormalizeCssCommandAsync(args),
     "repair-xhtml" => await RepairXhtmlCommandAsync(args),
     "validate" => await ValidateCommandAsync(args),
@@ -299,6 +300,34 @@ static async Task<int> InspectNavigationDirectoryAsync(string directoryPath)
     return results.Any(x => x.HasErrors) ? 2 : 0;
 }
 
+static async Task<int> NormalizeNavigationCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputPath = args[1];
+    var outputPath = args[2];
+
+    var options = new EpubNavigationNormalizationOptions
+    {
+        NormalizeLabels = !HasFlag(args, "--keep-labels"),
+        NormalizePlayOrder = !HasFlag(args, "--keep-play-order"),
+        EnsureNavPointIds = !HasFlag(args, "--keep-ids"),
+        RemoveDuplicateTargets = HasFlag(args, "--remove-duplicates"),
+        RemoveMissingTargets = HasFlag(args, "--remove-missing-targets")
+    };
+
+    var normalizer = new EpubNavigationNormalizer();
+    var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
+
+    PrintNavigationNormalizationResult(result);
+    return result.HasErrors ? 2 : 0;
+}
+
 static async Task<int> NormalizeCssCommandAsync(string[] args)
 {
     if (args.Length < 3)
@@ -549,6 +578,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-navigation <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge normalize-navigation <input.epub> <output.epub> [--keep-labels] [--keep-play-order] [--keep-ids] [--remove-duplicates] [--remove-missing-targets]");
     AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--default-alt <text>]");
     AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
     AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
@@ -560,6 +590,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-navigation \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-navigation \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- repair-xhtml \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
@@ -1031,6 +1062,39 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
     AnsiConsole.MarkupLineInterpolated($"With toc.ncx: [green]{results.Count(x => x.HasNcx)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Missing targets: [yellow]{results.Sum(x => x.MissingTargetCount)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Spine docs missing from navigation: [yellow]{results.Sum(x => x.SpineItemsMissingFromNavigationCount)}[/]");
+}
+
+static void PrintNavigationNormalizationResult(EpubNavigationNormalizationResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge Navigation Normalization[/]").RuleStyle("grey"));
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    table.AddRow("Input", Escape(result.InputPath));
+    table.AddRow("Output", Escape(result.OutputPath));
+    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    table.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("OPF Path", Escape(result.OpfPath));
+    table.AddRow("EPUB Version", Escape(result.EpubVersion));
+    table.AddRow("toc.ncx", Escape(result.NcxPath));
+    table.AddRow("NCX Updated", result.NcxUpdated ? "[green]Yes[/]" : "[grey]No[/]");
+    table.AddRow("Nav Points", result.NavPointCount.ToString());
+    table.AddRow("Labels Normalized", result.LabelsNormalizedCount.ToString());
+    table.AddRow("PlayOrder Updated", result.PlayOrderUpdatedCount.ToString());
+    table.AddRow("Missing IDs Fixed", result.MissingIdFixedCount.ToString());
+    table.AddRow("Duplicate IDs Fixed", result.DuplicateIdFixedCount.ToString());
+    table.AddRow("Content Src Normalized", result.ContentSrcNormalizedCount.ToString());
+    table.AddRow("Missing Targets", result.MissingTargetCount.ToString());
+    table.AddRow("Missing Targets Removed", result.MissingTargetsRemovedCount.ToString());
+    table.AddRow("Duplicate Targets", result.DuplicateTargetCount.ToString());
+    table.AddRow("Duplicate Targets Removed", result.DuplicateTargetsRemovedCount.ToString());
+
+    AnsiConsole.Write(table);
+
+    PrintDiagnostics(result.Diagnostics);
 }
 
 static void PrintCssNormalizationResult(EpubCssNormalizationResult result)

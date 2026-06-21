@@ -204,6 +204,26 @@ static string FormatCoverSize(EpubAnalysisResult result)
     return $"{result.Cover.Width}x{result.Cover.Height}";
 }
 
+static string FormatCssClassKind(EpubCssClassKind kind)
+{
+    return kind switch
+    {
+        EpubCssClassKind.Unknown => "[grey]Unknown[/]",
+        EpubCssClassKind.BodyOrContainer => "[blue]Container[/]",
+        EpubCssClassKind.Paragraph => "[green]Paragraph[/]",
+        EpubCssClassKind.Heading => "[purple]Heading[/]",
+        EpubCssClassKind.Emphasis => "[italic]Emphasis[/]",
+        EpubCssClassKind.Strong => "[bold]Strong[/]",
+        EpubCssClassKind.Underline => "[yellow]Underline[/]",
+        EpubCssClassKind.PageBreak => "[yellow]PageBreak[/]",
+        EpubCssClassKind.Image => "[blue]Image[/]",
+        EpubCssClassKind.Centered => "[cyan]Centered[/]",
+        EpubCssClassKind.Indent => "[cyan]Indent[/]",
+        EpubCssClassKind.Spacing => "[cyan]Spacing[/]",
+        _ => Escape(kind.ToString())
+    };
+}
+
 static string Escape(string? value)
 {
     if (string.IsNullOrWhiteSpace(value)) return "[grey]N/A[/]";
@@ -738,17 +758,21 @@ static void PrintSingleCssAnalysisResult(EpubCssAnalysisResult result)
     var classTable = new Table()
         .Border(TableBorder.Rounded)
         .AddColumn("Class")
+        .AddColumn("Kind")
         .AddColumn("XHTML Uses")
         .AddColumn("CSS Selectors")
-        .AddColumn("Calibre");
+        .AddColumn("Calibre")
+        .AddColumn("Declaration");
 
     foreach (var cssClass in topClasses)
     {
         classTable.AddRow(
             Escape(cssClass.ClassName),
+            FormatCssClassKind(cssClass.Kind),
             cssClass.XhtmlReferenceCount.ToString(),
             cssClass.CssSelectorCount.ToString(),
-            cssClass.IsCalibreClass ? "[yellow]Yes[/]" : "[grey]No[/]");
+            cssClass.IsCalibreClass ? "[yellow]Yes[/]" : "[grey]No[/]",
+            Escape(cssClass.DeclarationPreview));
     }
 
     AnsiConsole.Write(classTable);

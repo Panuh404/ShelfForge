@@ -13,7 +13,14 @@ namespace ShelfForge.Epub.Css
     {
         private const string ContainerArchivePath = "META-INF/container.xml";
         private static readonly XNamespace ContainerNamespace = "urn:oasis:names:tc:opendocument:xmlns:container";
-        private static readonly Regex CssClassSelectorRegex = new(@"(?<![A-Za-z0-9_-])\.([A-Za-z_][A-Za-z0-9_-]*)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex CssClassSelectorRegex = new(@"(?<![A-Za-z0-9_-])\.([A-Za-z_][A-Za-z0-9_-]*)", 
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex CssRuleRegex = new(@"(?<selectors>[^{}]+)\{(?<declarations>[^{}]*)\}", 
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+        private static readonly Regex CssCommentRegex = new(@"/\*.*?\*/", 
+            RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+        private static readonly Regex WhitespaceRegex = new(@"\s+", 
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         public async Task<EpubCssAnalysisResult> AnalyzeAsync(string epubPath, CancellationToken ct = default)
         {
@@ -80,10 +87,11 @@ namespace ShelfForge.Epub.Css
 
                 var cssClassCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                 var xhtmlClassCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                var cssClassDeclarations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-                await AnalyzeCssResourcesAsync(archive, cssItems, cssClassCounts, result, ct);
+                await AnalyzeCssResourcesAsync(archive, cssItems, cssClassCounts, cssClassDeclarations, result, ct);
                 await AnalyzeXhtmlResourcesAsync(archive, xhtmlItems, xhtmlClassCounts, result, ct);
-                BuildClassUsage(cssClassCounts, xhtmlClassCounts, result); 
+                BuildClassUsage(cssClassCounts, xhtmlClassCounts, cssClassDeclarations, result);
 
                 result.Completed = true;
                 return result;
@@ -210,8 +218,8 @@ namespace ShelfForge.Epub.Css
                 .ToList();
         }
 
-        private static async Task AnalyzeCssResourcesAsync(ZipArchive archive, List<ManifestItemInfo> cssItems, Dictionary<string, int> cssClassCounts, 
-            EpubCssAnalysisResult result, CancellationToken ct)
+        private static async Task AnalyzeCssResourcesAsync(ZipArchive archive, List<ManifestItemInfo> cssItems, Dictionary<string, int> cssClassCounts,
+            Dictionary<string, string> cssClassDeclarations, EpubCssAnalysisResult result, CancellationToken ct)
         {
             foreach (var item in cssItems)
             {
@@ -237,8 +245,10 @@ namespace ShelfForge.Epub.Css
                 try
                 {
                     var css = await ReadTextEntryAsync(entry, ct);
-                    var selectorCount = CountSelectors(css);
-                    var classSelectorMatches = CssClassSelectorRegex.Matches(css);
+                    var normalizedCss = RemoveCssComments(css);
+
+                    var selectorCount = CountSelectors(normalizedCss);
+                    var classSelectorMatches = CssClassSelectorRegex.Matches(normalizedCss);
 
                     resource.SelectorCount = selectorCount;
                     resource.ClassSelectorCount = classSelectorMatches.Count;
@@ -250,12 +260,29 @@ namespace ShelfForge.Epub.Css
                         Increment(cssClassCounts, className);
                     }
 
+                    foreach (Match ruleMatch in CssRuleRegex.Matches(normalizedCss))
+                    {
+                        var selectorText = ruleMatch.Groups["selectors"].Value;
+                        var declarationText = ruleMatch.Groups["declarations"].Value;
+                        var declarations = NormalizeDeclarationPreview(declarationText);
+
+                        if (string.IsNullOrWhiteSpace(declarations)) continue;
+
+                        foreach (Match classMatch in CssClassSelectorRegex.Matches(selectorText))
+                        {
+                            var className = classMatch.Groups[1].Value.Trim();
+                            if (string.IsNullOrWhiteSpace(className)) continue;
+                            cssClassDeclarations.TryAdd(className, declarations);
+                        }
+                    }
+
                     result.ParsedCssResourceCount++;
                     result.CssResources.Add(resource);
                 }
                 catch (Exception ex)
                 {
                     result.UnreadableCssResourceCount++;
+
                     result.Diagnostics.Add(DiagnosticMessage.Warning(
                         "CSS_FILE_UNREADABLE",
                         $"The CSS file '{item.ArchivePath}' could not be read. {ex.Message}",
@@ -326,7 +353,8 @@ namespace ShelfForge.Epub.Css
             }
         }
 
-        private static void BuildClassUsage(Dictionary<string, int> cssClassCounts, Dictionary<string, int> xhtmlClassCounts, EpubCssAnalysisResult result)
+        private static void BuildClassUsage(Dictionary<string, int> cssClassCounts, Dictionary<string, int> xhtmlClassCounts, Dictionary<string, string> cssClassDeclarations, 
+            EpubCssAnalysisResult result)
         {
             var allClassNames = cssClassCounts.Keys
                 .Concat(xhtmlClassCounts.Keys)
@@ -338,11 +366,15 @@ namespace ShelfForge.Epub.Css
             {
                 cssClassCounts.TryGetValue(className, out var cssCount);
                 xhtmlClassCounts.TryGetValue(className, out var xhtmlCount);
+                cssClassDeclarations.TryGetValue(className, out var declarationPreview);
+
                 result.Classes.Add(new EpubCssClassUsage
                 {
                     ClassName = className,
                     CssSelectorCount = cssCount,
-                    XhtmlReferenceCount = xhtmlCount
+                    XhtmlReferenceCount = xhtmlCount,
+                    DeclarationPreview = declarationPreview,
+                    Kind = ClassifyClassKind(className, declarationPreview)
                 });
             }
 
@@ -407,6 +439,78 @@ namespace ShelfForge.Epub.Css
         {
             return string.Equals(item.MediaType, "text/css", StringComparison.OrdinalIgnoreCase)
                    || item.Href.EndsWith(".css", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string RemoveCssComments(string css)
+        {
+            return CssCommentRegex.Replace(css, string.Empty);
+        }
+
+        private static string NormalizeDeclarationPreview(string declarationText)
+        {
+            var normalized = WhitespaceRegex
+                .Replace(declarationText, " ")
+                .Trim();
+
+            normalized = normalized
+                .Replace("; ", "; ", StringComparison.Ordinal)
+                .Trim();
+
+            if (normalized.Length <= 140)
+                return normalized;
+
+            return normalized[..137] + "...";
+        }
+
+        private static EpubCssClassKind ClassifyClassKind(string className, string? declarationPreview)
+        {
+            var declaration = declarationPreview ?? string.Empty;
+
+            if (className.Contains("italic", StringComparison.OrdinalIgnoreCase) 
+                || declaration.Contains("font-style: italic", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Emphasis;
+
+            if (className.Contains("bold", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("font-weight: bold", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("font-weight: 700", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Strong;
+
+            if (className.Contains("underline", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("text-decoration: underline", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Underline;
+
+            if (className.Contains("pagebreak", StringComparison.OrdinalIgnoreCase)
+                || className.Contains("page-break", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("page-break", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("break-before", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.PageBreak;
+
+            if (className.Contains("image", StringComparison.OrdinalIgnoreCase)
+                || className.Contains("img", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("max-width", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Image;
+
+            if (declaration.Contains("text-align: center", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Centered;
+
+            if (declaration.Contains("text-indent", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("margin-left", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("padding-left", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Indent;
+
+            if (declaration.Contains("margin", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("padding", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Spacing;
+
+            if (declaration.Contains("font-size", StringComparison.OrdinalIgnoreCase)
+                && declaration.Contains("font-weight", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.Heading;
+
+            if (className.Equals("calibre", StringComparison.OrdinalIgnoreCase)
+                || declaration.Contains("display: block", StringComparison.OrdinalIgnoreCase))
+                return EpubCssClassKind.BodyOrContainer;
+
+            return EpubCssClassKind.Unknown;
         }
 
         private sealed record ManifestItemInfo(string Id, string Href, string MediaType, string ArchivePath);

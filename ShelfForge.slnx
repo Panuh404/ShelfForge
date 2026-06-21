@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="ShelfForge.Cli/ShelfForge.Cli.csproj" />
+  <Project Path="ShelfForge.Core/ShelfForge.Core.csproj" />
+  <Project Path="ShelfForge.Epub/ShelfForge.Epub.csproj" />
+  <Project Path="ShelfForge.Tests/ShelfForge.Tests.csproj" />
+  <Project Path="ShelfForge.Validation/ShelfForge.Validation.csproj" />
+</Solution>

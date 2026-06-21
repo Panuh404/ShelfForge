@@ -2,6 +2,7 @@
 using ShelfForge.Epub.Analysis;
 using ShelfForge.Epub.Content;
 using ShelfForge.Epub.Css;
+using ShelfForge.Epub.Navigation;
 using ShelfForge.Epub.Normalization;
 using ShelfForge.Epub.Repair;
 using ShelfForge.Validation.EpubCheck;
@@ -19,6 +20,7 @@ return command switch
     "analyze" => await AnalyzeCommandAsync(args),
     "analyze-content" => await AnalyzeContentCommandAsync(args),
     "inspect-css" => await InspectCssCommandAsync(args),
+    "inspect-navigation" => await InspectNavigationCommandAsync(args),
     "normalize-css" => await NormalizeCssCommandAsync(args),
     "repair-xhtml" => await RepairXhtmlCommandAsync(args),
     "validate" => await ValidateCommandAsync(args),
@@ -495,6 +497,73 @@ static async Task<int> InspectCssDirectoryAsync(string directoryPath)
     return results.Any(x => x.HasErrors) ? 2 : 0;
 }
 
+static async Task<int> InspectNavigationCommandAsync(string[] args)
+{
+    if (args.Length < 2)
+    {
+        AnsiConsole.MarkupLine("[red]Missing path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var path = args[1];
+
+    if (File.Exists(path))
+    {
+        var analyzer = new EpubNavigationAnalyzer();
+        var result = await analyzer.AnalyzeAsync(path);
+
+        PrintSingleNavigationAnalysisResult(result);
+        return result.HasErrors ? 2 : 0;
+    }
+
+    if (Directory.Exists(path)) return await InspectNavigationDirectoryAsync(path);
+
+    AnsiConsole.MarkupLineInterpolated($"[red]Path not found:[/] {path}");
+    return 1;
+}
+
+static async Task<int> InspectNavigationDirectoryAsync(string directoryPath)
+{
+    var files = Directory
+        .EnumerateFiles(directoryPath, "*.epub", SearchOption.AllDirectories)
+        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    if (files.Count == 0)
+    {
+        AnsiConsole.MarkupLine("[yellow]No EPUB files found.[/]");
+        return 0;
+    }
+
+    var analyzer = new EpubNavigationAnalyzer();
+    var results = new List<EpubNavigationAnalysisResult>();
+
+    await AnsiConsole
+        .Progress()
+        .Columns(
+        [
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        ])
+        .StartAsync(async context =>
+        {
+            var task = context.AddTask("Inspecting EPUB navigation", maxValue: files.Count);
+
+            foreach (var file in files)
+            {
+                var result = await analyzer.AnalyzeAsync(file);
+                results.Add(result);
+                task.Increment(1);
+            }
+        });
+
+    PrintNavigationDirectorySummary(results);
+    return results.Any(x => x.HasErrors) ? 2 : 0;
+}
+
 static async Task<int> ValidateCommandAsync(string[] args)
 {
     if (args.Length < 2)
@@ -904,6 +973,113 @@ static void PrintCssNormalizationResult(EpubCssNormalizationResult result)
     PrintDiagnostics(result.Diagnostics);
 }
 
+static void PrintSingleNavigationAnalysisResult(EpubNavigationAnalysisResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge Navigation Inspection[/]").RuleStyle("grey"));
+
+    var summary = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    summary.AddRow("File", Escape(result.FilePath));
+    summary.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    summary.AddRow("OPF Path", Escape(result.OpfPath));
+    summary.AddRow("EPUB Version", Escape(result.EpubVersion));
+    summary.AddRow("nav.xhtml", Escape(result.NavDocumentPath));
+    summary.AddRow("toc.ncx", Escape(result.NcxPath));
+    summary.AddRow("Manifest Items", result.ManifestItemCount.ToString());
+    summary.AddRow("Spine Items", result.SpineItemCount.ToString());
+    summary.AddRow("Spine Content Docs", result.SpineContentDocumentCount.ToString());
+    summary.AddRow("nav.xhtml Entries", result.NavDocumentEntryCount.ToString());
+    summary.AddRow("NCX Entries", result.NcxEntryCount.ToString());
+    summary.AddRow("Total Nav Entries", result.TotalNavigationEntryCount.ToString());
+    summary.AddRow("Missing Targets", result.MissingTargetCount.ToString());
+    summary.AddRow("Duplicate Targets", result.DuplicateTargetCount.ToString());
+    summary.AddRow("Spine Missing From Nav", result.SpineItemsMissingFromNavigationCount.ToString());
+    summary.AddRow("Nav Entries Outside Spine", result.NavigationEntriesOutsideSpineCount.ToString());
+
+    AnsiConsole.Write(summary);
+
+    PrintDiagnostics(result.Diagnostics);
+
+    var entries = result.Entries
+        .Take(30)
+        .ToList();
+
+    if (entries.Count == 0)
+        return;
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLine("[bold]Navigation Entries[/]");
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Source")
+        .AddColumn("Depth")
+        .AddColumn("Label")
+        .AddColumn("Target")
+        .AddColumn("Exists")
+        .AddColumn("In Spine");
+
+    foreach (var entry in entries)
+    {
+        table.AddRow(
+            Escape(entry.Source.ToString()),
+            entry.Depth.ToString(),
+            Escape(entry.Label),
+            Escape(entry.TargetWithFragment),
+            entry.TargetExists ? "[green]Yes[/]" : "[red]No[/]",
+            entry.TargetInSpine ? "[green]Yes[/]" : "[yellow]No[/]");
+    }
+
+    AnsiConsole.Write(table);
+}
+
+static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> results)
+{
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Status")
+        .AddColumn("EPUB")
+        .AddColumn("Nav")
+        .AddColumn("NCX")
+        .AddColumn("Spine")
+        .AddColumn("Entries")
+        .AddColumn("Missing")
+        .AddColumn("Outside")
+        .AddColumn("File");
+
+    foreach (var result in results)
+    {
+        var status = result.HasErrors
+            ? "[red]ERROR[/]"
+            : result.HasWarnings
+                ? "[yellow]WARN[/]"
+                : "[green]OK[/]";
+
+        table.AddRow(
+            status,
+            Escape(result.EpubVersion),
+            result.HasNavDocument ? "[green]Yes[/]" : "[grey]No[/]",
+            result.HasNcx ? "[green]Yes[/]" : "[grey]No[/]",
+            result.SpineContentDocumentCount.ToString(),
+            result.TotalNavigationEntryCount.ToString(),
+            result.MissingTargetCount.ToString(),
+            result.NavigationEntriesOutsideSpineCount.ToString(),
+            Escape(Path.GetFileName(result.FilePath)));
+    }
+
+    AnsiConsole.Write(table);
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{results.Count}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With nav.xhtml: [green]{results.Count(x => x.HasNavDocument)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"With toc.ncx: [green]{results.Count(x => x.HasNcx)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Missing targets: [yellow]{results.Sum(x => x.MissingTargetCount)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Spine docs missing from navigation: [yellow]{results.Sum(x => x.SpineItemsMissingFromNavigationCount)}[/]");
+}
+
 static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
 {
     AnsiConsole.Write(new Rule("[bold]ShelfForge XHTML Repair[/]").RuleStyle("grey"));
@@ -1197,6 +1373,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge inspect-navigation <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--default-alt <text>]");
     AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
     AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
@@ -1207,6 +1384,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-navigation \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- repair-xhtml \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");

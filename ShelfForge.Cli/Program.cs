@@ -486,10 +486,10 @@ static void PrintSingleContentAnalysisResult(EpubContentAnalysisResult result)
     table.AddRow("Calibre Classes", result.CalibreClassReferenceCount.ToString());
     table.AddRow("Headings", result.HeadingElementCount.ToString());
     table.AddRow("Spine Docs With Title", result.SpineDocumentsWithTitleElementCount.ToString());
-    table.AddRow("Heading Candidates", result.DetectedHeadingCandidateCount.ToString());
-    table.AddRow("Docs With Heading Candidate", result.SpineDocumentsWithHeadingCandidateCount.ToString());
+    table.AddRow("Class/Id Heading Candidates", result.DetectedHeadingCandidateCount.ToString());
+    table.AddRow("Docs With Heading/Title", result.SpineDocumentsWithHeadingCandidateCount.ToString());
     table.AddRow("Docs Without Heading/Title", result.SpineDocumentsWithoutHeadingOrTitleCount.ToString());
-    table.AddRow("Documents Without Heading", result.SpineDocumentsWithoutHeadingCount.ToString());
+    table.AddRow("Docs Without Real h1-h6", result.SpineDocumentsWithoutHeadingCount.ToString());
     table.AddRow("Inline Images", result.ImageElementCount.ToString());
     table.AddRow("Tables", result.TableElementCount.ToString());
     table.AddRow("SVG", result.SvgElementCount.ToString());

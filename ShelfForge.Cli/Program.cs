@@ -3,6 +3,7 @@ using ShelfForge.Epub.Analysis;
 using ShelfForge.Epub.Content;
 using ShelfForge.Epub.Css;
 using ShelfForge.Epub.Normalization;
+using ShelfForge.Epub.Repair;
 using ShelfForge.Validation.EpubCheck;
 using Spectre.Console;
 
@@ -19,6 +20,7 @@ return command switch
     "analyze-content" => await AnalyzeContentCommandAsync(args),
     "inspect-css" => await InspectCssCommandAsync(args),
     "normalize-css" => await NormalizeCssCommandAsync(args),
+    "repair-xhtml" => await RepairXhtmlCommandAsync(args),
     "validate" => await ValidateCommandAsync(args),
     "normalize-cover" => await NormalizeCoverCommandAsync(args),
     "normalize-cover-batch" => await NormalizeCoverBatchCommandAsync(args),
@@ -259,6 +261,32 @@ static async Task<int> NormalizeCssCommandAsync(string[] args)
     var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
 
     PrintCssNormalizationResult(result);
+    return result.HasErrors ? 2 : 0;
+}
+
+static async Task<int> RepairXhtmlCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputPath = args[1];
+    var outputPath = args[2];
+
+    var options = new EpubXhtmlRepairOptions
+    {
+        AddMissingImageAlt = !HasFlag(args, "--no-alt"),
+        RepairBlockquoteInlineContent = !HasFlag(args, "--no-blockquote"),
+        DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
+    };
+
+    var repairer = new EpubXhtmlRepairer();
+    var result = await repairer.RepairAsync(inputPath, outputPath, options); 
+
+    PrintXhtmlRepairResult(result);
     return result.HasErrors ? 2 : 0;
 }
 
@@ -876,6 +904,31 @@ static void PrintCssNormalizationResult(EpubCssNormalizationResult result)
     PrintDiagnostics(result.Diagnostics);
 }
 
+static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge XHTML Repair[/]").RuleStyle("grey"));
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    table.AddRow("Input", Escape(result.InputPath));
+    table.AddRow("Output", Escape(result.OutputPath));
+    table.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    table.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
+    table.AddRow("OPF Path", Escape(result.OpfPath));
+    table.AddRow("XHTML Resources", result.XhtmlResourceCount.ToString());
+    table.AddRow("Parsed XHTML", result.ParsedXhtmlCount.ToString());
+    table.AddRow("Updated XHTML", result.UpdatedXhtmlCount.ToString());
+    table.AddRow("Missing Alt Fixed", result.MissingAltFixedCount.ToString());
+    table.AddRow("Blockquotes Fixed", result.BlockquoteFixedCount.ToString());
+
+    AnsiConsole.Write(table);
+
+    PrintDiagnostics(result.Diagnostics);
+}
+
 static void PrintEpubCheckMessages(List<EpubCheckMessage> messages)
 {
     if (messages.Count == 0)
@@ -1144,6 +1197,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--default-alt <text>]");
     AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
     AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
@@ -1154,6 +1208,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- repair-xhtml \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\"");

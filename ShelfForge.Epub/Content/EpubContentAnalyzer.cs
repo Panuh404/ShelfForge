@@ -72,6 +72,7 @@ namespace ShelfForge.Epub.Content
                 result.SpineItemCount = spineIdRefs.Count;
 
                 AnalyzeManifest(manifestItems, result);
+                await AnalyzeNcxAsync(archive, result, ct);
                 await AnalyzeSpineContentAsync(archive, manifestItems, spineIdRefs, result, ct);
                 ClassifyRisk(result);
 
@@ -283,11 +284,27 @@ namespace ShelfForge.Epub.Content
 
             result.NcxPath = ncxItem?.ArchivePath;
 
-            if (!result.HasNavDocument)
+            if (IsEpub3(result) && !result.HasNavDocument)
             {
                 result.Diagnostics.Add(DiagnosticMessage.Warning(
                     "NAV_DOCUMENT_MISSING",
                     "No EPUB 3 navigation document was found.",
+                    result.OpfPath));
+            }
+
+            if (IsEpub2(result) && !result.HasNcx)
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Warning(
+                    "NCX_DOCUMENT_MISSING",
+                    "No EPUB 2 NCX navigation document was found.",
+                    result.OpfPath));
+            }
+
+            if (!IsEpub2(result) && !IsEpub3(result) && !result.HasAnyNavigation)
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Warning(
+                    "NAVIGATION_MISSING",
+                    "No navigation document was found.",
                     result.OpfPath));
             }
 
@@ -297,6 +314,45 @@ namespace ShelfForge.Epub.Content
                     "NO_CSS_FILES",
                     "No CSS files were declared in the manifest.",
                     result.OpfPath));
+            }
+        }
+
+        private static async Task AnalyzeNcxAsync(ZipArchive archive, EpubContentAnalysisResult result, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(result.NcxPath)) return;
+            var ncxEntry = archive.GetEntry(result.NcxPath);
+            if (ncxEntry is null)
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Warning(
+                    "NCX_FILE_MISSING",
+                    $"The NCX file '{result.NcxPath}' was declared but does not exist.",
+                    result.NcxPath));
+
+                return;
+            }
+
+            try
+            {
+                var ncxDocument = await ReadXmlEntryAsync(ncxEntry, ct);
+
+                result.NcxNavPointCount = ncxDocument
+                    .Descendants()
+                    .Count(x => x.Name.LocalName == "navPoint");
+
+                if (result.NcxNavPointCount == 0)
+                {
+                    result.Diagnostics.Add(DiagnosticMessage.Warning(
+                        "NCX_HAS_NO_NAVPOINTS",
+                        "The NCX navigation file exists but contains no navPoint elements.",
+                        result.NcxPath));
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Warning(
+                    "NCX_UNREADABLE",
+                    $"The NCX navigation file could not be parsed. {ex.Message}",
+                    result.NcxPath));
             }
         }
 
@@ -363,30 +419,53 @@ namespace ShelfForge.Epub.Content
 
             var headingCount = elements.Count(IsHeadingElement);
             if (headingCount == 0) result.SpineDocumentsWithoutHeadingCount++;
-
             result.HeadingElementCount += headingCount;
-            result.InlineStyleAttributeCount += elements.Count(x =>
-                x.Attribute("style") is not null);
-            result.StylesheetLinkCount += elements.Count(x =>
-                x.Name.LocalName == "link"
-                && (x.Attribute("rel")?.Value ?? string.Empty)
-                    .Contains("stylesheet", StringComparison.OrdinalIgnoreCase));
+
+            var hasTitleElement = document
+                .Descendants()
+                .Any(x =>
+                    x.Name.LocalName == "title"
+                    && !string.IsNullOrWhiteSpace(x.Value));
+
+            if (hasTitleElement) result.SpineDocumentsWithTitleElementCount++;
+            var headingCandidateCount = elements.Count(IsHeadingCandidateElement);
+
+            result.DetectedHeadingCandidateCount += headingCandidateCount;
+
+            if (headingCount > 0 || hasTitleElement || headingCandidateCount > 0)
+                result.SpineDocumentsWithHeadingCandidateCount++;
+            else
+                result.SpineDocumentsWithoutHeadingOrTitleCount++;
+
+            result.InlineStyleAttributeCount += elements.Count(x => x.Attribute("style") is not null);
+            result.StylesheetLinkCount += elements.Count(x => x.Name.LocalName == "link" && (x.Attribute("rel")?.Value ?? string.Empty)
+                .Contains("stylesheet", StringComparison.OrdinalIgnoreCase));
             result.CalibreClassReferenceCount += elements.Count(HasCalibreClass);
-            result.ImageElementCount += elements.Count(x =>
-                x.Name.LocalName == "img"
-                || x.Name.LocalName == "image");
-            result.TableElementCount += elements.Count(x =>
-                x.Name.LocalName == "table");
-            result.SvgElementCount += elements.Count(x =>
-                x.Name.LocalName == "svg");
-            result.MathElementCount += elements.Count(x =>
-                x.Name.LocalName == "math");
-            result.ScriptElementCount += elements.Count(x =>
-                x.Name.LocalName == "script");
+            result.ImageElementCount += elements.Count(x => x.Name.LocalName == "img" || x.Name.LocalName == "image");
+            result.TableElementCount += elements.Count(x => x.Name.LocalName == "table");
+            result.SvgElementCount += elements.Count(x => x.Name.LocalName == "svg");
+            result.MathElementCount += elements.Count(x => x.Name.LocalName == "math");
+            result.ScriptElementCount += elements.Count(x => x.Name.LocalName == "script");
         }
 
         private static void ClassifyRisk(EpubContentAnalysisResult result)
         {
+            if (result.CalibreClassReferenceCount > 0)
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Info(
+                    "CALIBRE_CLASSES_DETECTED",
+                    $"Detected {result.CalibreClassReferenceCount} Calibre class references. This is common and can usually be normalized by a CSS/profile pass.",
+                    result.OpfPath));
+            }
+
+            if (result.InlineStyleAttributeCount > 0)
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Info(
+                    "INLINE_STYLES_DETECTED",
+                    $"Detected {result.InlineStyleAttributeCount} inline style attributes.",
+                    result.OpfPath));
+            }
+
             if (result.IsFixedLayout || result.UnreadableXhtmlCount > 0)
             {
                 result.RiskLevel = EpubContentRiskLevel.High;
@@ -394,20 +473,32 @@ namespace ShelfForge.Epub.Content
                 return;
             }
 
-            if (result.ScriptResourceCount > 0
-                || result.ScriptElementCount > 0
-                || result.MathElementCount > 0
-                || result.TableElementCount > 0
-                || result.SvgElementCount > 0)
+            if (!result.HasAnyNavigation)
             {
                 result.RiskLevel = EpubContentRiskLevel.Medium;
                 result.RecommendedProfile = EpubContentProfileRecommendation.Conservative;
                 return;
             }
 
-            if (result.InlineStyleAttributeCount > 200
-                || result.CalibreClassReferenceCount > 200
-                || result.CssResourceCount > 3)
+            if (result.ScriptResourceCount > 0
+                || result.ScriptElementCount > 0
+                || result.MathElementCount > 0
+                || result.TableElementCount > 0)
+            {
+                result.RiskLevel = EpubContentRiskLevel.Medium;
+                result.RecommendedProfile = EpubContentProfileRecommendation.Conservative;
+                return;
+            }
+
+            if (result.SpineDocumentsWithoutHeadingOrTitleCount > 0
+                && result.NcxNavPointCount == 0)
+            {
+                result.RiskLevel = EpubContentRiskLevel.Medium;
+                result.RecommendedProfile = EpubContentProfileRecommendation.Conservative;
+                return;
+            }
+
+            if (result.SvgElementCount > 5)
             {
                 result.RiskLevel = EpubContentRiskLevel.Medium;
                 result.RecommendedProfile = EpubContentProfileRecommendation.Conservative;
@@ -416,6 +507,35 @@ namespace ShelfForge.Epub.Content
 
             result.RiskLevel = EpubContentRiskLevel.Low;
             result.RecommendedProfile = EpubContentProfileRecommendation.Standard;
+        }
+
+        private static bool IsEpub2(EpubContentAnalysisResult result)
+        {
+            return result.EpubVersion?.StartsWith("2", StringComparison.OrdinalIgnoreCase) == true;
+        }
+
+        private static bool IsEpub3(EpubContentAnalysisResult result)
+        {
+            return result.EpubVersion?.StartsWith("3", StringComparison.OrdinalIgnoreCase) == true;
+        }
+
+        private static bool IsHeadingCandidateElement(XElement element)
+        {
+            var localName = element.Name.LocalName;
+            if (localName is not ("p" or "div" or "section" or "header" or "span")) return false;
+            
+            var searchableAttributes = element
+                .Attributes()
+                .Where(x => x.Name.LocalName is "class" or "id" or "type")
+                .Select(x => x.Value);
+
+            var combined = string.Join(' ', searchableAttributes);
+            if (string.IsNullOrWhiteSpace(combined)) return false;
+            return combined.Contains("chapter", StringComparison.OrdinalIgnoreCase)
+                   || combined.Contains("title", StringComparison.OrdinalIgnoreCase)
+                   || combined.Contains("heading", StringComparison.OrdinalIgnoreCase)
+                   || combined.Contains("part", StringComparison.OrdinalIgnoreCase)
+                   || combined.Contains("section", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsXhtmlItem(ManifestItemInfo item)
@@ -467,11 +587,6 @@ namespace ShelfForge.Epub.Content
                    && classValue.Contains("calibre", StringComparison.OrdinalIgnoreCase);
         }
 
-        private sealed record ManifestItemInfo(
-            string Id,
-            string Href,
-            string MediaType,
-            string Properties,
-            string ArchivePath);
+        private sealed record ManifestItemInfo(string Id, string Href, string MediaType, string Properties, string ArchivePath);
     }
 }

@@ -23,8 +23,14 @@ namespace ShelfForge.Epub.Content
         public int ScriptResourceCount { get; set; }
         public string? NavDocumentPath { get; set; }
         public string? NcxPath { get; set; }
+        public int NcxNavPointCount { get; set; }
+        public int SpineDocumentsWithTitleElementCount { get; set; }
+        public int SpineDocumentsWithHeadingCandidateCount { get; set; }
+        public int SpineDocumentsWithoutHeadingOrTitleCount { get; set; }
+        public int DetectedHeadingCandidateCount { get; set; }
         public bool HasNavDocument => !string.IsNullOrWhiteSpace(NavDocumentPath);
         public bool HasNcx => !string.IsNullOrWhiteSpace(NcxPath);
+        public bool HasAnyNavigation => HasNavDocument || HasNcx;
         public int ParsedXhtmlCount { get; set; }
         public int UnreadableXhtmlCount { get; set; }
         public int InlineStyleAttributeCount { get; set; }

@@ -478,12 +478,17 @@ static void PrintSingleContentAnalysisResult(EpubContentAnalysisResult result)
     table.AddRow("Script Resources", result.ScriptResourceCount.ToString());
     table.AddRow("nav.xhtml", Escape(result.NavDocumentPath));
     table.AddRow("toc.ncx", Escape(result.NcxPath));
+    table.AddRow("NCX Nav Points", result.NcxNavPointCount.ToString());
     table.AddRow("Parsed XHTML", result.ParsedXhtmlCount.ToString());
     table.AddRow("Unreadable XHTML", result.UnreadableXhtmlCount.ToString());
     table.AddRow("Inline Styles", result.InlineStyleAttributeCount.ToString());
     table.AddRow("Stylesheet Links", result.StylesheetLinkCount.ToString());
     table.AddRow("Calibre Classes", result.CalibreClassReferenceCount.ToString());
     table.AddRow("Headings", result.HeadingElementCount.ToString());
+    table.AddRow("Spine Docs With Title", result.SpineDocumentsWithTitleElementCount.ToString());
+    table.AddRow("Heading Candidates", result.DetectedHeadingCandidateCount.ToString());
+    table.AddRow("Docs With Heading Candidate", result.SpineDocumentsWithHeadingCandidateCount.ToString());
+    table.AddRow("Docs Without Heading/Title", result.SpineDocumentsWithoutHeadingOrTitleCount.ToString());
     table.AddRow("Documents Without Heading", result.SpineDocumentsWithoutHeadingCount.ToString());
     table.AddRow("Inline Images", result.ImageElementCount.ToString());
     table.AddRow("Tables", result.TableElementCount.ToString());
@@ -507,7 +512,7 @@ static void PrintContentAnalysisDirectorySummary(List<EpubContentAnalysisResult>
         .AddColumn("CSS")
         .AddColumn("Inline")
         .AddColumn("Calibre")
-        .AddColumn("Nav")
+        .AddColumn("Nav/NCX")
         .AddColumn("File");
 
     foreach (var result in results)
@@ -526,7 +531,7 @@ static void PrintContentAnalysisDirectorySummary(List<EpubContentAnalysisResult>
             result.CssResourceCount.ToString(),
             result.InlineStyleAttributeCount.ToString(),
             result.CalibreClassReferenceCount.ToString(),
-            result.HasNavDocument ? "[green]Yes[/]" : "[yellow]No[/]",
+            result.HasAnyNavigation ? "[green]Yes[/]" : "[yellow]No[/]",
             Escape(Path.GetFileName(result.FilePath)));
     }
 

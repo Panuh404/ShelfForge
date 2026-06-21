@@ -1,8 +1,9 @@
 ﻿using ShelfForge.Core.Diagnostics;
 using ShelfForge.Epub.Analysis;
+using ShelfForge.Epub.Content;
+using ShelfForge.Epub.Css;
 using ShelfForge.Epub.Normalization;
 using ShelfForge.Validation.EpubCheck;
-using ShelfForge.Epub.Content;
 using Spectre.Console;
 
 if (args.Length == 0)
@@ -16,6 +17,7 @@ return command switch
 {
     "analyze" => await AnalyzeCommandAsync(args),
     "analyze-content" => await AnalyzeContentCommandAsync(args),
+    "inspect-css" => await InspectCssCommandAsync(args),
     "validate" => await ValidateCommandAsync(args),
     "normalize-cover" => await NormalizeCoverCommandAsync(args),
     "normalize-cover-batch" => await NormalizeCoverBatchCommandAsync(args),
@@ -347,6 +349,72 @@ static async Task<int> AnalyzeDirectoryAsync(string directoryPath)
     return results.Any(x => x.HasErrors) ? 2 : 0;
 }
 
+static async Task<int> InspectCssCommandAsync(string[] args)
+{
+    if (args.Length < 2)
+    {
+        AnsiConsole.MarkupLine("[red]Missing path.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var path = args[1];
+
+    if (File.Exists(path))
+    {
+        var analyzer = new EpubCssAnalyzer();
+        var result = await analyzer.AnalyzeAsync(path);
+
+        PrintSingleCssAnalysisResult(result);
+        return result.HasErrors ? 2 : 0;
+    }
+
+    if (Directory.Exists(path)) return await InspectCssDirectoryAsync(path);
+    AnsiConsole.MarkupLineInterpolated($"[red]Path not found:[/] {path}");
+    return 1;
+}
+
+static async Task<int> InspectCssDirectoryAsync(string directoryPath)
+{
+    var files = Directory
+        .EnumerateFiles(directoryPath, "*.epub", SearchOption.AllDirectories)
+        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    if (files.Count == 0)
+    {
+        AnsiConsole.MarkupLine("[yellow]No EPUB files found.[/]");
+        return 0;
+    }
+
+    var analyzer = new EpubCssAnalyzer();
+    var results = new List<EpubCssAnalysisResult>();
+
+    await AnsiConsole
+        .Progress()
+        .Columns(
+        [
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        ])
+        .StartAsync(async context =>
+        {
+            var task = context.AddTask("Inspecting EPUB CSS", maxValue: files.Count);
+
+            foreach (var file in files)
+            {
+                var result = await analyzer.AnalyzeAsync(file);
+                results.Add(result);
+                task.Increment(1);
+            }
+        });
+
+    PrintCssDirectorySummary(results);
+    return results.Any(x => x.HasErrors) ? 2 : 0;
+}
+
 static async Task<int> ValidateCommandAsync(string[] args)
 {
     if (args.Length < 2)
@@ -597,6 +665,134 @@ static void PrintValidationDirectorySummary(List<EpubCheckResult> results)
     AnsiConsole.MarkupLineInterpolated($"With errors: [red]{withErrors}[/]");
     AnsiConsole.MarkupLineInterpolated($"Total warnings: [yellow]{warnings}[/]");
     AnsiConsole.MarkupLineInterpolated($"Total errors: [red]{errors}[/]");
+}
+
+static void PrintSingleCssAnalysisResult(EpubCssAnalysisResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge CSS Inspection[/]").RuleStyle("grey"));
+
+    var summary = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    summary.AddRow("File", Escape(result.FilePath));
+    summary.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    summary.AddRow("OPF Path", Escape(result.OpfPath));
+    summary.AddRow("EPUB Version", Escape(result.EpubVersion));
+    summary.AddRow("CSS Resources", result.CssResourceCount.ToString());
+    summary.AddRow("Parsed CSS", result.ParsedCssResourceCount.ToString());
+    summary.AddRow("Unreadable CSS", result.UnreadableCssResourceCount.ToString());
+    summary.AddRow("XHTML Resources", result.XhtmlResourceCount.ToString());
+    summary.AddRow("Parsed XHTML", result.ParsedXhtmlResourceCount.ToString());
+    summary.AddRow("Stylesheet Links", result.StylesheetLinkCount.ToString());
+    summary.AddRow("Class Attributes", result.ClassAttributeCount.ToString());
+    summary.AddRow("Class References", result.ClassReferenceCount.ToString());
+    summary.AddRow("Unique XHTML Classes", result.UniqueClassReferenceCount.ToString());
+    summary.AddRow("Unique CSS Classes", result.UniqueCssClassSelectorCount.ToString());
+    summary.AddRow("Calibre Class References", result.CalibreClassReferenceCount.ToString());
+    summary.AddRow("Missing CSS Classes", result.MissingCssClassCount.ToString());
+    summary.AddRow("Unused CSS Classes", result.UnusedCssClassCount.ToString());
+
+    AnsiConsole.Write(summary);
+
+    PrintDiagnostics(result.Diagnostics);
+
+    if (result.CssResources.Count > 0)
+    {
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine("[bold]CSS Resources[/]");
+
+        var cssTable = new Table()
+            .Border(TableBorder.Rounded)
+            .AddColumn("Path")
+            .AddColumn("Size")
+            .AddColumn("Selectors")
+            .AddColumn("Class Selectors");
+
+        foreach (var resource in result.CssResources)
+        {
+            cssTable.AddRow(
+                Escape(resource.ArchivePath),
+                resource.SizeBytes.ToString(),
+                resource.SelectorCount.ToString(),
+                resource.ClassSelectorCount.ToString());
+        }
+
+        AnsiConsole.Write(cssTable);
+    }
+
+    var topClasses = result.Classes
+        .Where(x => x.IsUsedInXhtml)
+        .OrderByDescending(x => x.XhtmlReferenceCount)
+        .ThenBy(x => x.ClassName, StringComparer.OrdinalIgnoreCase)
+        .Take(25)
+        .ToList();
+
+    if (topClasses.Count == 0)
+        return;
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLine("[bold]Top XHTML Classes[/]");
+
+    var classTable = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Class")
+        .AddColumn("XHTML Uses")
+        .AddColumn("CSS Selectors")
+        .AddColumn("Calibre");
+
+    foreach (var cssClass in topClasses)
+    {
+        classTable.AddRow(
+            Escape(cssClass.ClassName),
+            cssClass.XhtmlReferenceCount.ToString(),
+            cssClass.CssSelectorCount.ToString(),
+            cssClass.IsCalibreClass ? "[yellow]Yes[/]" : "[grey]No[/]");
+    }
+
+    AnsiConsole.Write(classTable);
+}
+
+static void PrintCssDirectorySummary(List<EpubCssAnalysisResult> results)
+{
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Status")
+        .AddColumn("CSS")
+        .AddColumn("Classes")
+        .AddColumn("Calibre")
+        .AddColumn("Missing")
+        .AddColumn("Unused")
+        .AddColumn("File");
+
+    foreach (var result in results)
+    {
+        var status = result.HasErrors
+            ? "[red]ERROR[/]"
+            : result.HasWarnings
+                ? "[yellow]WARN[/]"
+                : "[green]OK[/]";
+
+        table.AddRow(
+            status,
+            result.CssResourceCount.ToString(),
+            result.UniqueClassReferenceCount.ToString(),
+            result.CalibreClassReferenceCount.ToString(),
+            result.MissingCssClassCount.ToString(),
+            result.UnusedCssClassCount.ToString(),
+            Escape(Path.GetFileName(result.FilePath)));
+    }
+
+    AnsiConsole.Write(table);
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLineInterpolated($"Total EPUBs: [bold]{results.Count}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total CSS files: [bold]{results.Sum(x => x.CssResourceCount)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total class references: [bold]{results.Sum(x => x.ClassReferenceCount)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total Calibre class references: [yellow]{results.Sum(x => x.CalibreClassReferenceCount)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total missing CSS classes: [yellow]{results.Sum(x => x.MissingCssClassCount)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Total unused CSS classes: [grey]{results.Sum(x => x.UnusedCssClassCount)}[/]");
 }
 
 static void PrintEpubCheckMessages(List<EpubCheckMessage> messages)
@@ -866,6 +1062,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("Usage:");
     AnsiConsole.WriteLine("  shelfforge analyze <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
+    AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover-batch <input-folder> <output-folder> [--width 1600] [--height 2560] [--quality 90] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
@@ -873,6 +1070,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("Examples:");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\"");

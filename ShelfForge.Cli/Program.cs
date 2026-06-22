@@ -478,6 +478,11 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                         AddMissingImageAlt = !HasFlag(args, "--no-alt"),
                         RepairBlockquoteInlineContent = !HasFlag(args, "--no-blockquote"),
                         RepairEmptyNavigationAnchors = !HasFlag(args, "--no-nav-anchors"),
+                        RepairDuplicateIds = !HasFlag(args, "--no-duplicate-ids"),
+                        RemoveEpubTypeFromEpub2Xhtml = !HasFlag(args, "--keep-epub-type"),
+                        RepairOpfSvgManifestProperties = !HasFlag(args, "--no-svg-property"),
+                        RemoveInvalidOpfRoleRefinements = !HasFlag(args, "--keep-invalid-role-refines"),
+                        RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
                         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
                     });
 
@@ -488,7 +493,7 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                 OutputPath = nextPath,
                 Completed = repairResult.Completed,
                 Successful = repairResult.IsSuccessful,
-                Details = $"alt={repairResult.MissingAltFixedCount}, blockquotes={repairResult.BlockquoteFixedCount}, navAnchors={repairResult.EmptyNavigationAnchorFixedCount}",
+                Details = $"alt={repairResult.MissingAltFixedCount}, blockquotes={repairResult.BlockquoteFixedCount}, navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, duplicateIds={repairResult.DuplicateIdFixedCount}, epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, svgProps={repairResult.OpfSvgPropertyFixedCount}, roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}",
                 ErrorMessage = repairResult.ErrorMessage
             });
 
@@ -803,6 +808,11 @@ static async Task<int> RepairXhtmlCommandAsync(string[] args)
         AddMissingImageAlt = !HasFlag(args, "--no-alt"),
         RepairBlockquoteInlineContent = !HasFlag(args, "--no-blockquote"),
         RepairEmptyNavigationAnchors = !HasFlag(args, "--no-nav-anchors"),
+        RepairDuplicateIds = !HasFlag(args, "--no-duplicate-ids"),
+        RemoveEpubTypeFromEpub2Xhtml = !HasFlag(args, "--keep-epub-type"),
+        RepairOpfSvgManifestProperties = !HasFlag(args, "--no-svg-property"),
+        RemoveInvalidOpfRoleRefinements = !HasFlag(args, "--keep-invalid-role-refines"),
+        RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
     };
 
@@ -1719,6 +1729,12 @@ static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
     table.AddRow("Missing Alt Fixed", result.MissingAltFixedCount.ToString());
     table.AddRow("Blockquotes Fixed", result.BlockquoteFixedCount.ToString());
     table.AddRow("Empty Nav Anchors Fixed", result.EmptyNavigationAnchorFixedCount.ToString());
+    table.AddRow("Duplicate IDs Fixed", result.DuplicateIdFixedCount.ToString());
+    table.AddRow("epub:type Removed", result.EpubTypeAttributeRemovedCount.ToString());
+    table.AddRow("OPF SVG Properties Fixed", result.OpfSvgPropertyFixedCount.ToString());
+    table.AddRow("Invalid Role Refines Removed", result.InvalidOpfRoleRefinementRemovedCount.ToString());
+    table.AddRow("Page Progression Removed", result.OpfPageProgressionDirectionRemovedCount.ToString());
+    table.AddRow("EPUB Version", Escape(result.EpubVersion));
 
     AnsiConsole.Write(table);
 

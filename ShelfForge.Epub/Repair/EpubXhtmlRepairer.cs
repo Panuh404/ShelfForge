@@ -40,13 +40,20 @@ namespace ShelfForge.Epub.Repair
                 result.OpfPath = opfPath;
                 var opfPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, opfPath);
                 var opfDocument = await LoadXmlAsync(opfPhysicalPath, ct);
+                result.EpubVersion = opfDocument.Root?.Attribute("version")?.Value?.Trim();
                 var xhtmlPaths = ReadXhtmlManifestItems(opfDocument, opfPath);
                 
                 result.XhtmlResourceCount = xhtmlPaths.Count;
+                var opfChanged = await RepairOpfAsync(workDirectory, opfDocument, opfPath, xhtmlPaths, options, result, ct);
+                if (opfChanged)
+                {
+                    await SaveXmlAsync(opfDocument, opfPhysicalPath, ct);
+                }
+                
                 foreach (var xhtmlPath in xhtmlPaths)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var updated = await RepairXhtmlAsync(workDirectory, xhtmlPath, options, result, ct);
+                    var updated = await RepairXhtmlAsync(workDirectory, xhtmlPath, options, result, IsEpub2(result), ct);
                     if (updated) result.UpdatedXhtmlCount++;
                 }
 
@@ -214,7 +221,7 @@ namespace ShelfForge.Epub.Repair
         }
 
         private static async Task<bool> RepairXhtmlAsync(string workDirectory, string xhtmlArchivePath, EpubXhtmlRepairOptions options,
-            EpubXhtmlRepairResult result, CancellationToken ct)
+            EpubXhtmlRepairResult result, bool isEpub2, CancellationToken ct)
         {
             var xhtmlPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, xhtmlArchivePath);
             if (!File.Exists(xhtmlPhysicalPath))
@@ -247,10 +254,83 @@ namespace ShelfForge.Epub.Repair
             if (options.AddMissingImageAlt) changed |= AddMissingImageAltAttributes(document, options, result);
             if (options.RepairBlockquoteInlineContent) changed |= RepairBlockquotes(document, result);
             if (options.RepairEmptyNavigationAnchors) changed |= RepairEmptyNavigationAnchors(document, result);
+            if (options.RepairDuplicateIds) changed |= RepairDuplicateIds(document, result);
+            if (isEpub2 && options.RemoveEpubTypeFromEpub2Xhtml) changed |= RemoveEpubTypeAttributes(document, result);
             if (!changed) return false;
 
             await SaveXmlAsync(document, xhtmlPhysicalPath, ct);
             return true;
+        }
+
+        private static async Task<bool> RepairOpfAsync(string workDirectory, XDocument opfDocument, string opfPath, List<string> xhtmlPaths,
+            EpubXhtmlRepairOptions options, EpubXhtmlRepairResult result, CancellationToken ct)
+        {
+            var changed = false;
+
+            if (options.RepairOpfSvgManifestProperties && IsEpub3(result))
+                changed |= await RepairSvgManifestPropertiesAsync(workDirectory, opfDocument, opfPath, xhtmlPaths, result, ct);
+
+            if (options.RemoveInvalidOpfRoleRefinements && IsEpub3(result))
+                changed |= RemoveInvalidRoleRefinements(opfDocument, result);
+
+            if (options.RemoveUnsupportedOpfPageProgressionDirection)
+                changed |= RemoveUnsupportedPageProgressionDirection(opfDocument, result);
+
+            return changed;
+        }
+
+        private static async Task<bool> RepairSvgManifestPropertiesAsync(string workDirectory, XDocument opfDocument, string opfPath,
+            List<string> xhtmlPaths, EpubXhtmlRepairResult result, CancellationToken ct)
+        {
+            var changed = false;
+            var opfDirectory = EpubPathHelper.GetArchiveDirectory(opfPath);
+
+            var manifestItems = opfDocument
+                .Descendants()
+                .Where(x => x.Name.LocalName == "item")
+                .ToList();
+
+            foreach (var item in manifestItems)
+            {
+                var href = item.Attribute("href")?.Value?.Trim();
+
+                if (string.IsNullOrWhiteSpace(href)) 
+                    continue;
+
+                var archivePath = EpubPathHelper.CombineArchivePath(opfDirectory, href);
+                if (!xhtmlPaths.Contains(archivePath, StringComparer.OrdinalIgnoreCase)) 
+                    continue;
+
+                var physicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, archivePath);
+
+                if (!File.Exists(physicalPath))
+                    continue;
+
+                XDocument xhtmlDocument;
+                try
+                {
+                    xhtmlDocument = await LoadXmlAsync(physicalPath, ct);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                var hasSvg = xhtmlDocument
+                    .Descendants()
+                    .Any(x => x.Name.LocalName == "svg");
+
+                if (!hasSvg)
+                    continue;
+
+                if (EnsureManifestProperty(item, "svg"))
+                {
+                    result.OpfSvgPropertyFixedCount++;
+                    changed = true;
+                }
+            }
+
+            return changed;
         }
 
         private static bool AddMissingImageAltAttributes(XDocument document, EpubXhtmlRepairOptions options, EpubXhtmlRepairResult result)
@@ -367,6 +447,163 @@ namespace ShelfForge.Epub.Repair
                 newNodes.Add(new XElement(blockquote.Name.Namespace + "p", inlineBuffer));
             }
             inlineBuffer.Clear();
+        }
+
+        private static bool EnsureManifestProperty(XElement item, string property)
+        {
+            var propertiesAttribute = item.Attribute("properties");
+            if (propertiesAttribute is null)
+            {
+                item.SetAttributeValue("properties", property);
+                return true;
+            }
+
+            var properties = propertiesAttribute.Value
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+
+            if (properties.Any(x => string.Equals(x, property, StringComparison.OrdinalIgnoreCase)))
+                return false;
+
+            properties.Add(property);
+            propertiesAttribute.Value = string.Join(' ', properties);
+            return true;
+        }
+
+        private static bool RemoveInvalidRoleRefinements(XDocument opfDocument, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var idTargets = opfDocument
+                .Descendants()
+                .Where(x => x.Attribute("id") is not null)
+                .ToDictionary(
+                    x => x.Attribute("id")!.Value,
+                    x => x,
+                    StringComparer.Ordinal);
+
+            var invalidRoleMeta = opfDocument
+                .Descendants()
+                .Where(x => x.Name.LocalName == "meta")
+                .Where(x => string.Equals(x.Attribute("property")?.Value, "role", StringComparison.OrdinalIgnoreCase))
+                .Where(x =>
+                {
+                    var refines = x.Attribute("refines")?.Value?.Trim();
+
+                    if (string.IsNullOrWhiteSpace(refines) || !refines.StartsWith('#'))
+                        return true;
+
+                    var targetId = refines[1..];
+
+                    if (!idTargets.TryGetValue(targetId, out var target))
+                        return true;
+
+                    return target.Name.LocalName is not ("creator" or "contributor" or "publisher");
+                })
+                .ToList();
+
+            foreach (var meta in invalidRoleMeta)
+            {
+                meta.Remove();
+                result.InvalidOpfRoleRefinementRemovedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool RemoveUnsupportedPageProgressionDirection(XDocument opfDocument, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var attributes = opfDocument
+                .Descendants()
+                .SelectMany(x => x.Attributes())
+                .Where(x => x.Name.LocalName == "page-progression-direction")
+                .ToList();
+
+            foreach (var attribute in attributes)
+            {
+                attribute.Remove();
+                result.OpfPageProgressionDirectionRemovedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool RepairDuplicateIds(XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var usedIds = new HashSet<string>(StringComparer.Ordinal);
+            var elementsWithIds = document
+                .Descendants()
+                .Where(x => x.Attribute("id") is not null)
+                .ToList();
+
+            foreach (var element in elementsWithIds)
+            {
+                var idAttribute = element.Attribute("id");
+                if (idAttribute is null) continue;
+
+                var id = idAttribute.Value;
+                if (string.IsNullOrWhiteSpace(id)) continue;
+                if (usedIds.Add(id)) continue;
+
+                var newId = BuildUniqueId(id, usedIds);
+                idAttribute.Value = newId;
+
+                result.DuplicateIdFixedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static string BuildUniqueId(string baseId, HashSet<string> usedIds)
+        {
+            for (var index = 2; index < 10000; index++)
+            {
+                var candidate = $"{baseId}-{index}";
+                if (usedIds.Add(candidate)) return candidate;
+            }
+
+            var fallback = $"{baseId}-{Guid.NewGuid():N}";
+            usedIds.Add(fallback);
+            return fallback;
+        }
+
+        private static bool RemoveEpubTypeAttributes(XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var attributes = document
+                .Descendants()
+                .SelectMany(x => x.Attributes())
+                .Where(x =>
+                    x.Name.LocalName == "type"
+                    && x.Name.NamespaceName.Contains("epub", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            foreach (var attribute in attributes)
+            {
+                attribute.Remove();
+                result.EpubTypeAttributeRemovedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool IsEpub2(EpubXhtmlRepairResult result)
+        {
+            return result.EpubVersion?.StartsWith("2", StringComparison.OrdinalIgnoreCase) == true;
+        }
+
+        private static bool IsEpub3(EpubXhtmlRepairResult result)
+        {
+            return result.EpubVersion?.StartsWith("3", StringComparison.OrdinalIgnoreCase) == true;
         }
 
         private static bool IsAllowedBlockquoteNode(XNode node)

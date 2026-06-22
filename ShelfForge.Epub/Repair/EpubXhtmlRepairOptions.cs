@@ -9,6 +9,11 @@ namespace ShelfForge.Epub.Repair
         public bool AddMissingImageAlt { get; init; } = true;
         public bool RepairBlockquoteInlineContent { get; init; } = true;
         public bool RepairEmptyNavigationAnchors { get; init; } = true;
+        public bool RepairDuplicateIds { get; init; } = true;
+        public bool RemoveEpubTypeFromEpub2Xhtml { get; init; } = true;
+        public bool RepairOpfSvgManifestProperties { get; init; } = true;
+        public bool RemoveInvalidOpfRoleRefinements { get; init; } = true;
+        public bool RemoveUnsupportedOpfPageProgressionDirection { get; init; } = true;
         public string DefaultImageAltText { get; init; } = string.Empty;
     }
 }

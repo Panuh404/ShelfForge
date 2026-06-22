@@ -12,6 +12,12 @@ namespace ShelfForge.Epub.Repair
         public bool Completed { get; set; }
         public string? ErrorMessage { get; set; }
         public string? OpfPath { get; set; }
+        public string? EpubVersion { get; set; }
+        public int DuplicateIdFixedCount { get; set; }
+        public int EpubTypeAttributeRemovedCount { get; set; }
+        public int OpfSvgPropertyFixedCount { get; set; }
+        public int InvalidOpfRoleRefinementRemovedCount { get; set; }
+        public int OpfPageProgressionDirectionRemovedCount { get; set; }
         public int XhtmlResourceCount { get; set; }
         public int ParsedXhtmlCount { get; set; }
         public int UpdatedXhtmlCount { get; set; }

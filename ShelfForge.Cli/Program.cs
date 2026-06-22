@@ -7,6 +7,7 @@ using ShelfForge.Epub.Normalization;
 using ShelfForge.Epub.Repair;
 using ShelfForge.Validation.EpubCheck;
 using Spectre.Console;
+using System.Text.Json;
 
 if (args.Length == 0)
 {
@@ -22,6 +23,7 @@ return command switch
     "inspect-css" => await InspectCssCommandAsync(args),
     "inspect-navigation" => await InspectNavigationCommandAsync(args),
     "clean" => await CleanCommandAsync(args),
+    "clean-batch" => await CleanBatchCommandAsync(args),
     "normalize-navigation" => await NormalizeNavigationCommandAsync(args),
     "normalize-css" => await NormalizeCssCommandAsync(args),
     "repair-xhtml" => await RepairXhtmlCommandAsync(args),
@@ -313,6 +315,16 @@ static async Task<int> CleanCommandAsync(string[] args)
     var inputPath = args[1];
     var outputPath = args[2];
 
+    var result = await RunCleanPipelineAsync(inputPath, outputPath, args);
+
+    PrintCleanPipelineResult(result);
+
+    if (!result.Completed) return 2;
+    return result.Successful ? 0 : 2;
+}
+
+static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, string outputPath, string[] args)
+{
     var result = new CleanPipelineResult
     {
         InputPath = inputPath,
@@ -328,8 +340,7 @@ static async Task<int> CleanCommandAsync(string[] args)
             outputPath,
             "Input path is empty."));
 
-        PrintCleanPipelineResult(result);
-        return 1;
+        return result;
     }
 
     if (string.IsNullOrWhiteSpace(outputPath))
@@ -341,8 +352,7 @@ static async Task<int> CleanCommandAsync(string[] args)
             outputPath,
             "Output path is empty."));
 
-        PrintCleanPipelineResult(result);
-        return 1;
+        return result;
     }
 
     if (!File.Exists(inputPath))
@@ -354,8 +364,7 @@ static async Task<int> CleanCommandAsync(string[] args)
             outputPath,
             "Input EPUB file does not exist."));
 
-        PrintCleanPipelineResult(result);
-        return 1;
+        return result;
     }
 
     if (Path.GetFullPath(inputPath)
@@ -368,24 +377,17 @@ static async Task<int> CleanCommandAsync(string[] args)
             outputPath,
             "Input and output paths must be different. ShelfForge does not modify EPUBs in place."));
 
-        PrintCleanPipelineResult(result);
-        return 1;
+        return result;
     }
 
     var outputDirectory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
 
-    if (!string.IsNullOrWhiteSpace(outputDirectory))
-        Directory.CreateDirectory(outputDirectory);
+    if (!string.IsNullOrWhiteSpace(outputDirectory)) Directory.CreateDirectory(outputDirectory);
 
     var validateOutput = !HasFlag(args, "--no-validate");
     var epubCheckPath = GetStringOption(args, "--epubcheck", "epubcheck");
     var javaPath = GetStringOption(args, "--java", "java");
-
-    var tempDirectory = Path.Combine(
-        Path.GetTempPath(),
-        "ShelfForge",
-        "Clean",
-        Guid.NewGuid().ToString("N"));
+    var tempDirectory = Path.Combine(Path.GetTempPath(), "ShelfForge", "Clean", Guid.NewGuid().ToString("N"));
 
     Directory.CreateDirectory(tempDirectory);
 
@@ -422,8 +424,7 @@ static async Task<int> CleanCommandAsync(string[] args)
             if (!coverResult.IsSuccessful)
             {
                 result.ErrorMessage = "Cover normalization failed.";
-                PrintCleanPipelineResult(result);
-                return 2;
+                return result;
             }
 
             currentPath = nextPath;
@@ -458,8 +459,7 @@ static async Task<int> CleanCommandAsync(string[] args)
             if (!cssResult.IsSuccessful)
             {
                 result.ErrorMessage = "CSS normalization failed.";
-                PrintCleanPipelineResult(result);
-                return 2;
+                return result;
             }
 
             currentPath = nextPath;
@@ -494,8 +494,7 @@ static async Task<int> CleanCommandAsync(string[] args)
             if (!repairResult.IsSuccessful)
             {
                 result.ErrorMessage = "XHTML repair failed.";
-                PrintCleanPipelineResult(result);
-                return 2;
+                return result;
             }
 
             currentPath = nextPath;
@@ -532,18 +531,13 @@ static async Task<int> CleanCommandAsync(string[] args)
             if (!navigationResult.IsSuccessful)
             {
                 result.ErrorMessage = "Navigation normalization failed.";
-                PrintCleanPipelineResult(result);
-                return 2;
+                return result;
             }
 
             currentPath = nextPath;
         }
 
-        File.Copy(
-            currentPath,
-            outputPath,
-            overwrite: true);
-
+        File.Copy(currentPath, outputPath, overwrite: true);
         result.OutputWritten = true;
 
         if (validateOutput)
@@ -577,8 +571,7 @@ static async Task<int> CleanCommandAsync(string[] args)
             if (!validationResult.IsValid)
             {
                 result.ErrorMessage = "Output validation failed.";
-                PrintCleanPipelineResult(result);
-                return 2;
+                return result;
             }
         }
         else
@@ -597,9 +590,7 @@ static async Task<int> CleanCommandAsync(string[] args)
         result.Completed = true;
         result.Successful = result.Steps.All(x => x.Successful);
 
-        PrintCleanPipelineResult(result);
-
-        return result.Successful ? 0 : 2;
+        return result;
     }
     catch (Exception ex)
     {
@@ -611,13 +602,126 @@ static async Task<int> CleanCommandAsync(string[] args)
             outputPath,
             ex.Message));
 
-        PrintCleanPipelineResult(result);
-        return 2;
+        return result;
     }
     finally
     {
         TryDeleteDirectory(tempDirectory);
     }
+}
+
+static async Task<int> CleanBatchCommandAsync(string[] args)
+{
+    if (args.Length < 3)
+    {
+        AnsiConsole.MarkupLine("[red]Missing input or output directory.[/]");
+        PrintUsage();
+        return 1;
+    }
+
+    var inputDirectory = args[1];
+    var outputDirectory = args[2];
+
+    if (!Directory.Exists(inputDirectory))
+    {
+        AnsiConsole.MarkupLineInterpolated($"[red]Input directory not found:[/] {inputDirectory}");
+        return 1;
+    }
+
+    Directory.CreateDirectory(outputDirectory);
+
+    var recursive = !HasFlag(args, "--no-recursive");
+    var flatten = HasFlag(args, "--flat");
+    var overwrite = HasFlag(args, "--overwrite");
+    var reportPath = GetStringOption(args, "--report", string.Empty);
+
+    var searchOption = recursive
+        ? SearchOption.AllDirectories
+        : SearchOption.TopDirectoryOnly;
+
+    var files = Directory
+        .EnumerateFiles(inputDirectory, "*.epub", searchOption)
+        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    if (files.Count == 0)
+    {
+        AnsiConsole.MarkupLine("[yellow]No EPUB files found.[/]");
+        return 0;
+    }
+
+    var batchResult = new CleanBatchResult
+    {
+        InputDirectory = inputDirectory,
+        OutputDirectory = outputDirectory,
+        StartedAt = DateTimeOffset.Now
+    };
+
+    await AnsiConsole
+        .Progress()
+        .Columns(
+        [
+            new TaskDescriptionColumn(),
+            new ProgressBarColumn(),
+            new PercentageColumn(),
+            new SpinnerColumn()
+        ])
+        .StartAsync(async context =>
+        {
+            var task = context.AddTask("Cleaning EPUB files", maxValue: files.Count);
+
+            foreach (var inputPath in files)
+            {
+                var outputPath = BuildCleanBatchOutputPath(inputDirectory, outputDirectory, inputPath, flatten);
+                var fileName = Path.GetFileName(inputPath);
+                task.Description = $"Cleaning {fileName}";
+
+                if (File.Exists(outputPath) && !overwrite)
+                {
+                    batchResult.Items.Add(new CleanBatchItemResult
+                    {
+                        InputPath = inputPath,
+                        OutputPath = outputPath,
+                        Status = CleanBatchItemStatus.Skipped,
+                        ErrorMessage = "Output file already exists. Use --overwrite to replace it."
+                    });
+
+                    task.Increment(1);
+                    continue;
+                }
+
+                var cleanResult = await RunCleanPipelineAsync(inputPath, outputPath, args); 
+                batchResult.Items.Add(new CleanBatchItemResult
+                {
+                    InputPath = inputPath,
+                    OutputPath = outputPath,
+                    Status = cleanResult.Successful
+                        ? CleanBatchItemStatus.Cleaned
+                        : CleanBatchItemStatus.Failed,
+                    ErrorMessage = cleanResult.ErrorMessage,
+                    ValidationCompleted = cleanResult.ValidationCompleted,
+                    ValidationValid = cleanResult.ValidationValid,
+                    ValidationErrorCount = cleanResult.ValidationErrorCount,
+                    ValidationWarningCount = cleanResult.ValidationWarningCount,
+                    Steps = cleanResult.Steps.ToList()
+                });
+
+                task.Increment(1);
+            }
+        });
+
+    batchResult.CompletedAt = DateTimeOffset.Now;
+    batchResult.Completed = true;
+
+    PrintCleanBatchResult(batchResult);
+
+    if (!string.IsNullOrWhiteSpace(reportPath))
+    {
+        await WriteCleanBatchReportAsync(batchResult, reportPath);
+        AnsiConsole.MarkupLineInterpolated($"[green]Report written:[/] {reportPath}");
+    }
+
+    return batchResult.FailedCount > 0 ? 2 : 0;
 }
 
 static async Task<int> NormalizeNavigationCommandAsync(string[] args)
@@ -899,6 +1003,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-navigation <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge clean <input.epub> <output.epub> [--epubcheck <path>] [--java <path>] [--no-validate]");
+    AnsiConsole.WriteLine("  shelfforge clean-batch <input-folder> <output-folder> [--epubcheck <path>] [--java <path>] [--no-validate] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
     AnsiConsole.WriteLine("  shelfforge normalize-navigation <input.epub> <output.epub> [--keep-labels] [--keep-play-order] [--keep-ids] [--remove-duplicates] [--remove-missing-targets]");
     AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--default-alt <text>]");
     AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
@@ -912,6 +1017,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-navigation \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- clean \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck-5.3.0\\epubcheck.jar\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- clean-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\" --epubcheck \"C:\\Tools\\epubcheck-5.3.0\\epubcheck.jar\" --report \"D:\\Books\\Reports\\clean-report.json\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-navigation \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- repair-xhtml \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
@@ -1437,6 +1543,63 @@ static void PrintCleanPipelineResult(CleanPipelineResult result)
     AnsiConsole.Write(steps);
 }
 
+static void PrintCleanBatchResult(CleanBatchResult result)
+{
+    AnsiConsole.Write(new Rule("[bold]ShelfForge Clean Batch[/]").RuleStyle("grey"));
+
+    var summary = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Field")
+        .AddColumn("Value");
+
+    summary.AddRow("Input Directory", Escape(result.InputDirectory));
+    summary.AddRow("Output Directory", Escape(result.OutputDirectory));
+    summary.AddRow("Completed", result.Completed ? "[green]Yes[/]" : "[red]No[/]");
+    summary.AddRow("Total", result.TotalCount.ToString());
+    summary.AddRow("Cleaned", $"[green]{result.CleanedCount}[/]");
+    summary.AddRow("Skipped", $"[yellow]{result.SkippedCount}[/]");
+    summary.AddRow("Failed", $"[red]{result.FailedCount}[/]");
+    summary.AddRow("Valid", $"[green]{result.ValidCount}[/]");
+    summary.AddRow("Invalid", $"[red]{result.InvalidCount}[/]");
+
+    AnsiConsole.Write(summary);
+
+    if (result.Items.Count == 0)
+        return;
+
+    var table = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Status")
+        .AddColumn("Valid")
+        .AddColumn("Errors")
+        .AddColumn("Warnings")
+        .AddColumn("File")
+        .AddColumn("Output")
+        .AddColumn("Error");
+
+    foreach (var item in result.Items)
+    {
+        var status = item.Status switch
+        {
+            CleanBatchItemStatus.Cleaned => "[green]OK[/]",
+            CleanBatchItemStatus.Skipped => "[yellow]SKIP[/]",
+            CleanBatchItemStatus.Failed => "[red]FAIL[/]",
+            _ => Escape(item.Status.ToString())
+        };
+
+        table.AddRow(
+            status,
+            item.ValidationValid ? "[green]Yes[/]" : "[yellow]No[/]",
+            item.ValidationErrorCount.ToString(),
+            item.ValidationWarningCount.ToString(),
+            Escape(Path.GetFileName(item.InputPath)),
+            Escape(item.OutputPath),
+            Escape(item.ErrorMessage));
+    }
+
+    AnsiConsole.Write(table);
+}
+
 static void PrintNavigationNormalizationResult(EpubNavigationNormalizationResult result)
 {
     AnsiConsole.Write(new Rule("[bold]ShelfForge Navigation Normalization[/]").RuleStyle("grey"));
@@ -1800,6 +1963,31 @@ static bool HasFlag(string[] args, string flagName)
     return args.Any(x => string.Equals(x, flagName, StringComparison.OrdinalIgnoreCase));
 }
 
+static string BuildCleanBatchOutputPath(string inputDirectory, string outputDirectory, string inputPath, bool flatten)
+{
+    if (flatten)
+    {
+        return Path.Combine(outputDirectory, Path.GetFileName(inputPath));
+    }
+
+    var relativePath = Path.GetRelativePath(inputDirectory, inputPath);
+    return Path.Combine(outputDirectory, relativePath);
+}
+
+static async Task WriteCleanBatchReportAsync(CleanBatchResult result, string reportPath)
+{
+    var directory = Path.GetDirectoryName(Path.GetFullPath(reportPath));
+
+    if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+    var options = new JsonSerializerOptions
+    {
+        WriteIndented = true
+    };
+
+    await using var stream = File.Create(reportPath);
+    await JsonSerializer.SerializeAsync(stream, result, options);
+}
+
 static string FormatPercent(double value)
 {
     return $"{value:0.##}%";
@@ -1918,6 +2106,42 @@ sealed class CleanPipelineStepResult
             ErrorMessage = errorMessage
         };
     }
+}
+
+sealed class CleanBatchResult
+{
+    public required string InputDirectory { get; init; }
+    public required string OutputDirectory { get; init; }
+    public DateTimeOffset StartedAt { get; init; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public bool Completed { get; set; }
+    public List<CleanBatchItemResult> Items { get; } = [];
+    public int TotalCount => Items.Count;
+    public int CleanedCount => Items.Count(x => x.Status == CleanBatchItemStatus.Cleaned);
+    public int SkippedCount => Items.Count(x => x.Status == CleanBatchItemStatus.Skipped);
+    public int FailedCount => Items.Count(x => x.Status == CleanBatchItemStatus.Failed);
+    public int ValidCount => Items.Count(x => x.ValidationCompleted && x.ValidationValid);
+    public int InvalidCount => Items.Count(x => x.ValidationCompleted && !x.ValidationValid);
+}
+
+sealed class CleanBatchItemResult
+{
+    public required string InputPath { get; init; }
+    public required string OutputPath { get; init; }
+    public CleanBatchItemStatus Status { get; init; }
+    public string? ErrorMessage { get; init; }
+    public bool ValidationCompleted { get; init; }
+    public bool ValidationValid { get; init; }
+    public int ValidationErrorCount { get; init; }
+    public int ValidationWarningCount { get; init; }
+    public List<CleanPipelineStepResult> Steps { get; init; } = [];
+}
+
+enum CleanBatchItemStatus
+{
+    Cleaned,
+    Skipped,
+    Failed
 }
 
 #endregion

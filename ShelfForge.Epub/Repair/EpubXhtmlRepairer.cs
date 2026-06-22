@@ -246,8 +246,9 @@ namespace ShelfForge.Epub.Repair
             var changed = false;
             if (options.AddMissingImageAlt) changed |= AddMissingImageAltAttributes(document, options, result);
             if (options.RepairBlockquoteInlineContent) changed |= RepairBlockquotes(document, result);
+            if (options.RepairEmptyNavigationAnchors) changed |= RepairEmptyNavigationAnchors(document, result);
             if (!changed) return false;
-            
+
             await SaveXmlAsync(document, xhtmlPhysicalPath, ct);
             return true;
         }
@@ -330,6 +331,33 @@ namespace ShelfForge.Epub.Repair
             return true;
         }
 
+        private static bool RepairEmptyNavigationAnchors(XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var anchors = document
+                .Descendants()
+                .Where(x => x.Name.LocalName == "a")
+                .Where(IsInsideNavigationElement)
+                .Where(x => !string.IsNullOrWhiteSpace(x.Attribute("href")?.Value))
+                .Where(x => string.IsNullOrWhiteSpace(x.Value))
+                .ToList();
+
+            foreach (var anchor in anchors)
+            {
+                var href = anchor.Attribute("href")?.Value ?? string.Empty;
+                var label = BuildLabelFromHref(href);
+
+                anchor.RemoveNodes();
+                anchor.Add(label);
+
+                result.EmptyNavigationAnchorFixedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
         private static void FlushInlineBuffer(XElement blockquote, List<XNode> inlineBuffer, List<object> newNodes)
         {
             if (inlineBuffer.Count == 0) return;
@@ -350,6 +378,26 @@ namespace ShelfForge.Epub.Repair
         private static bool IsIgnorableWhitespace(XNode node)
         {
             return node is XText text && string.IsNullOrWhiteSpace(text.Value);
+        }
+
+        private static bool IsInsideNavigationElement(XElement element)
+        {
+            return element.Ancestors().Any(x => x.Name.LocalName == "nav");
+        }
+
+        private static string BuildLabelFromHref(string href)
+        {
+            var fragmentIndex = href.IndexOf('#');
+            var pathPart = fragmentIndex >= 0 ? href[..fragmentIndex] : href;
+            var fileName = Path.GetFileNameWithoutExtension(pathPart);
+
+            if (string.IsNullOrWhiteSpace(fileName)) return "Untitled";
+            return NormalizeLabel(fileName.Replace('_', ' ').Replace('-', ' '));
+        }
+
+        private static string NormalizeLabel(string value)
+        {
+            return string.Join(' ', value.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         }
 
         private static XNode CloneNode(XNode node)

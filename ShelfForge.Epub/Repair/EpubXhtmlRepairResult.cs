@@ -17,6 +17,7 @@ namespace ShelfForge.Epub.Repair
         public int UpdatedXhtmlCount { get; set; }
         public int MissingAltFixedCount { get; set; }
         public int BlockquoteFixedCount { get; set; }
+        public int EmptyNavigationAnchorFixedCount { get; set; }
         public List<DiagnosticMessage> Diagnostics { get; } = [];
         public bool HasErrors => Diagnostics.Any(x => x.Severity == DiagnosticSeverity.Error);
         public bool IsSuccessful => Completed && !HasErrors;

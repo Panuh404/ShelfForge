@@ -557,6 +557,7 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
             result.ValidationValid = validationResult.IsValid;
             result.ValidationErrorCount = validationResult.ErrorCount;
             result.ValidationWarningCount = validationResult.WarningCount;
+            result.ValidationMessages.AddRange(validationResult.Messages.Select(ToCleanValidationMessage));
 
             result.Steps.Add(new CleanPipelineStepResult
             {
@@ -704,7 +705,8 @@ static async Task<int> CleanBatchCommandAsync(string[] args)
                     ValidationValid = cleanResult.ValidationValid,
                     ValidationErrorCount = cleanResult.ValidationErrorCount,
                     ValidationWarningCount = cleanResult.ValidationWarningCount,
-                    Steps = cleanResult.Steps.ToList()
+                    Steps = cleanResult.Steps.ToList(),
+                    ValidationMessages = cleanResult.ValidationMessages.ToList()
                 });
 
                 task.Increment(1);
@@ -1600,6 +1602,43 @@ static void PrintCleanBatchResult(CleanBatchResult result)
     }
 
     AnsiConsole.Write(table);
+
+    var failedValidationMessages = result.Items
+        .Where(x => x.ValidationMessages.Count > 0)
+        .SelectMany(item => item.ValidationMessages
+            .Take(3)
+            .Select(message => new
+            {
+                item.InputPath,
+                Message = message
+            }))
+        .ToList();
+
+    if (failedValidationMessages.Count > 0)
+    {
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine("[bold]Validation Messages[/]");
+
+        var messagesTable = new Table()
+            .Border(TableBorder.Rounded)
+            .AddColumn("File")
+            .AddColumn("Severity")
+            .AddColumn("Code")
+            .AddColumn("Location")
+            .AddColumn("Message");
+
+        foreach (var item in failedValidationMessages)
+        {
+            messagesTable.AddRow(
+                Escape(Path.GetFileName(item.InputPath)),
+                Escape(item.Message.Severity),
+                Escape(item.Message.Code),
+                Escape(item.Message.Location),
+                Escape(item.Message.Message));
+        }
+
+        AnsiConsole.Write(messagesTable);
+    }
 }
 
 static void PrintNavigationNormalizationResult(EpubNavigationNormalizationResult result)
@@ -2068,6 +2107,17 @@ static void TryDeleteDirectory(string directory)
     }
 }
 
+static CleanPipelineValidationMessage ToCleanValidationMessage(EpubCheckMessage message)
+{
+    return new CleanPipelineValidationMessage
+    {
+        Severity = message.Severity.ToString(),
+        Code = message.Code,
+        Message = message.Message,
+        Location = message.DisplayLocation
+    };
+}
+
 #endregion
 
 #region Clean Result
@@ -2085,6 +2135,7 @@ sealed class CleanPipelineResult
     public int ValidationWarningCount { get; set; }
     public string? ErrorMessage { get; set; }
     public List<CleanPipelineStepResult> Steps { get; } = [];
+    public List<CleanPipelineValidationMessage> ValidationMessages { get; } = [];
 }
 
 sealed class CleanPipelineStepResult
@@ -2138,6 +2189,15 @@ sealed class CleanBatchItemResult
     public int ValidationErrorCount { get; init; }
     public int ValidationWarningCount { get; init; }
     public List<CleanPipelineStepResult> Steps { get; init; } = [];
+    public List<CleanPipelineValidationMessage> ValidationMessages { get; init; } = [];
+}
+
+sealed class CleanPipelineValidationMessage
+{
+    public required string Severity { get; init; }
+    public string? Code { get; init; }
+    public string? Message { get; init; }
+    public string? Location { get; init; }
 }
 
 enum CleanBatchItemStatus

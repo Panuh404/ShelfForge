@@ -482,7 +482,9 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                         RemoveEpubTypeFromEpub2Xhtml = !HasFlag(args, "--keep-epub-type"),
                         RepairOpfSvgManifestProperties = !HasFlag(args, "--no-svg-property"),
                         RemoveInvalidOpfRoleRefinements = !HasFlag(args, "--keep-invalid-role-refines"),
+                        RemoveOrphanedOpfMetaRefinements = !HasFlag(args, "--keep-orphaned-refines"),
                         RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
+                        ReplaceUnsupportedEpub2Elements = !HasFlag(args, "--keep-epub2-elements"),
                         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
                     });
 
@@ -493,7 +495,7 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                 OutputPath = nextPath,
                 Completed = repairResult.Completed,
                 Successful = repairResult.IsSuccessful,
-                Details = $"alt={repairResult.MissingAltFixedCount}, blockquotes={repairResult.BlockquoteFixedCount}, navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, duplicateIds={repairResult.DuplicateIdFixedCount}, epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, svgProps={repairResult.OpfSvgPropertyFixedCount}, roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}",
+                Details = $"alt={repairResult.MissingAltFixedCount}, blockquotes={repairResult.BlockquoteFixedCount}, navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, duplicateIds={repairResult.DuplicateIdFixedCount}, epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, svgProps={repairResult.OpfSvgPropertyFixedCount}, roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}, orphanRefinesRemoved={repairResult.OrphanedOpfMetaRefinementRemovedCount}, epub2Elements={repairResult.UnsupportedEpub2ElementReplacedCount}",
                 ErrorMessage = repairResult.ErrorMessage
             });
 
@@ -812,7 +814,9 @@ static async Task<int> RepairXhtmlCommandAsync(string[] args)
         RemoveEpubTypeFromEpub2Xhtml = !HasFlag(args, "--keep-epub-type"),
         RepairOpfSvgManifestProperties = !HasFlag(args, "--no-svg-property"),
         RemoveInvalidOpfRoleRefinements = !HasFlag(args, "--keep-invalid-role-refines"),
+        RemoveOrphanedOpfMetaRefinements = !HasFlag(args, "--keep-orphaned-refines"),
         RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
+        ReplaceUnsupportedEpub2Elements = !HasFlag(args, "--keep-epub2-elements"),
         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
     };
 
@@ -1735,6 +1739,8 @@ static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
     table.AddRow("Invalid Role Refines Removed", result.InvalidOpfRoleRefinementRemovedCount.ToString());
     table.AddRow("Page Progression Removed", result.OpfPageProgressionDirectionRemovedCount.ToString());
     table.AddRow("EPUB Version", Escape(result.EpubVersion));
+    table.AddRow("Orphaned Meta Refines Removed", result.OrphanedOpfMetaRefinementRemovedCount.ToString());
+    table.AddRow("Unsupported EPUB2 Elements Replaced", result.UnsupportedEpub2ElementReplacedCount.ToString());
 
     AnsiConsole.Write(table);
 

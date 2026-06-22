@@ -14,6 +14,8 @@ namespace ShelfForge.Epub.Repair
         public bool RepairOpfSvgManifestProperties { get; init; } = true;
         public bool RemoveInvalidOpfRoleRefinements { get; init; } = true;
         public bool RemoveUnsupportedOpfPageProgressionDirection { get; init; } = true;
+        public bool RemoveOrphanedOpfMetaRefinements { get; init; } = true;
+        public bool ReplaceUnsupportedEpub2Elements { get; init; } = true;
         public string DefaultImageAltText { get; init; } = string.Empty;
     }
 }

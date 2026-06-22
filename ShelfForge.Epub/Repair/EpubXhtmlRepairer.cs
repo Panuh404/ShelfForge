@@ -10,6 +10,7 @@ namespace ShelfForge.Epub.Repair
     public sealed class EpubXhtmlRepairer
     {
         private const string ContainerArchivePath = "META-INF/container.xml";
+        private const string EpubNamespaceUri = "http://www.idpf.org/2007/ops";
         private static readonly XNamespace ContainerNamespace = "urn:oasis:names:tc:opendocument:xmlns:container";
         private static readonly HashSet<string> BlockquoteAllowedBlockElements =
         [
@@ -256,6 +257,7 @@ namespace ShelfForge.Epub.Repair
             if (options.RepairEmptyNavigationAnchors) changed |= RepairEmptyNavigationAnchors(document, result);
             if (options.RepairDuplicateIds) changed |= RepairDuplicateIds(document, result);
             if (isEpub2 && options.RemoveEpubTypeFromEpub2Xhtml) changed |= RemoveEpubTypeAttributes(document, result);
+            if (isEpub2 && options.ReplaceUnsupportedEpub2Elements) changed |= ReplaceUnsupportedEpub2Elements(document, result);
             if (!changed) return false;
 
             await SaveXmlAsync(document, xhtmlPhysicalPath, ct);
@@ -272,6 +274,9 @@ namespace ShelfForge.Epub.Repair
 
             if (options.RemoveInvalidOpfRoleRefinements && IsEpub3(result))
                 changed |= RemoveInvalidRoleRefinements(opfDocument, result);
+
+            if (options.RemoveOrphanedOpfMetaRefinements && IsEpub3(result))
+                changed |= RemoveOrphanedMetaRefinements(opfDocument, result);
 
             if (options.RemoveUnsupportedOpfPageProgressionDirection)
                 changed |= RemoveUnsupportedPageProgressionDirection(opfDocument, result);
@@ -532,6 +537,42 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        private static bool RemoveOrphanedMetaRefinements(XDocument opfDocument, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var idTargets = opfDocument
+                .Descendants()
+                .Where(x => x.Attribute("id") is not null)
+                .Select(x => x.Attribute("id")!.Value)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var orphanedMeta = opfDocument
+                .Descendants()
+                .Where(x => x.Name.LocalName == "meta")
+                .Where(x =>
+                {
+                    var refines = x.Attribute("refines")?.Value?.Trim();
+
+                    if (string.IsNullOrWhiteSpace(refines) || !refines.StartsWith('#'))
+                        return false;
+
+                    var targetId = refines[1..];
+
+                    return !idTargets.Contains(targetId);
+                })
+                .ToList();
+
+            foreach (var meta in orphanedMeta)
+            {
+                meta.Remove();
+                result.OrphanedOpfMetaRefinementRemovedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
         private static bool RepairDuplicateIds(XDocument document, EpubXhtmlRepairResult result)
         {
             var changed = false;
@@ -583,13 +624,46 @@ namespace ShelfForge.Epub.Repair
                 .SelectMany(x => x.Attributes())
                 .Where(x =>
                     x.Name.LocalName == "type"
-                    && x.Name.NamespaceName.Contains("epub", StringComparison.OrdinalIgnoreCase))
+                    && IsEpubNamespace(x.Name.NamespaceName))
                 .ToList();
 
             foreach (var attribute in attributes)
             {
                 attribute.Remove();
                 result.EpubTypeAttributeRemovedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool ReplaceUnsupportedEpub2Elements(XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var unsupportedElementNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "article",
+                "aside",
+                "figcaption",
+                "figure",
+                "footer",
+                "header",
+                "main",
+                "nav",
+                "section"
+            };
+
+            var elements = document
+                .Descendants()
+                .Where(x => unsupportedElementNames.Contains(x.Name.LocalName))
+                .ToList();
+
+            foreach (var element in elements)
+            {
+                var replacement = new XElement(element.Name.Namespace + "div", element.Attributes(), element.Nodes());
+                element.ReplaceWith(replacement);
+                result.UnsupportedEpub2ElementReplacedCount++;
                 changed = true;
             }
 
@@ -604,6 +678,13 @@ namespace ShelfForge.Epub.Repair
         private static bool IsEpub3(EpubXhtmlRepairResult result)
         {
             return result.EpubVersion?.StartsWith("3", StringComparison.OrdinalIgnoreCase) == true;
+        }
+
+        private static bool IsEpubNamespace(string namespaceName)
+        {
+            return string.Equals(namespaceName, EpubNamespaceUri, StringComparison.OrdinalIgnoreCase)
+                   || namespaceName.Contains("idpf", StringComparison.OrdinalIgnoreCase)
+                   || namespaceName.Contains("ops", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsAllowedBlockquoteNode(XNode node)

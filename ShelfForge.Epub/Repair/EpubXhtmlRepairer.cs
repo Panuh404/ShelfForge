@@ -657,6 +657,8 @@ namespace ShelfForge.Epub.Repair
                 "section"
             };
 
+            var fallbackNamespace = document.Root?.Name.Namespace ?? XNamespace.Get("http://www.w3.org/1999/xhtml");
+
             var elements = document
                 .Descendants()
                 .Where(x => unsupportedElementNames.Contains(x.Name.LocalName))
@@ -664,15 +666,16 @@ namespace ShelfForge.Epub.Repair
 
             foreach (var element in elements)
             {
+                var replacementNamespace = string.IsNullOrWhiteSpace(element.Name.NamespaceName)
+                    ? fallbackNamespace
+                    : element.Name.Namespace;
+
                 var replacement = new XElement(
-                    element.Name.Namespace + "div",
-                    element.Attributes()
-                        .Where(x => x.Name.LocalName is not "type" and not "hidden")
-                        .Where(x => !x.Name.LocalName.StartsWith("data-", StringComparison.OrdinalIgnoreCase)),
+                    replacementNamespace + "div",
+                    element.Attributes().Where(IsAllowedReplacementDivAttribute),
                     element.Nodes());
 
                 element.ReplaceWith(replacement);
-
                 result.UnsupportedEpub2ElementReplacedCount++;
                 changed = true;
             }
@@ -702,10 +705,19 @@ namespace ShelfForge.Epub.Repair
 
         private static bool IsUnsupportedEpub2Attribute(XAttribute attribute)
         {
+            if (attribute.IsNamespaceDeclaration) 
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(attribute.Name.NamespaceName))
+                return false;
+
             if (attribute.Name.LocalName.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
                 return true;
 
             if (string.Equals(attribute.Name.LocalName, "hidden", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (string.Equals(attribute.Name.LocalName, "value", StringComparison.OrdinalIgnoreCase))
                 return true;
 
             return false;
@@ -823,6 +835,29 @@ namespace ShelfForge.Epub.Repair
             if (href.Any(char.IsWhiteSpace)) return false;
 
             return Uri.TryCreate(href, UriKind.RelativeOrAbsolute, out _);
+        }
+
+        private static bool IsAllowedReplacementDivAttribute(XAttribute attribute)
+        {
+            if (attribute.IsNamespaceDeclaration)
+                return true;
+
+            if (attribute.Name.NamespaceName == "http://www.w3.org/XML/1998/namespace")
+                return true;
+
+            if (!string.IsNullOrWhiteSpace(attribute.Name.NamespaceName))
+                return false;
+
+            if (attribute.Name.LocalName.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            return attribute.Name.LocalName is
+                "class" or
+                "dir" or
+                "id" or
+                "lang" or
+                "style" or
+                "title";
         }
 
         private static string? TryFixHref(string href)

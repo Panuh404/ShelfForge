@@ -1,9 +1,7 @@
 ﻿using ShelfForge.Core.Diagnostics;
 using ShelfForge.Epub.Internal;
-using System;
-using System.Collections.Generic;
-using System.Text;
 using System.Xml.Linq;
+using System.Xml;
 
 namespace ShelfForge.Epub.Repair
 {
@@ -43,7 +41,8 @@ namespace ShelfForge.Epub.Repair
                 var opfDocument = await LoadXmlAsync(opfPhysicalPath, ct);
                 result.EpubVersion = opfDocument.Root?.Attribute("version")?.Value?.Trim();
                 var xhtmlPaths = ReadXhtmlManifestItems(opfDocument, opfPath);
-                
+                xhtmlPaths = IncludeArchiveXhtmlFiles(workDirectory, xhtmlPaths);
+
                 result.XhtmlResourceCount = xhtmlPaths.Count;
                 var opfChanged = await RepairOpfAsync(workDirectory, opfDocument, opfPath, xhtmlPaths, options, result, ct);
                 if (opfChanged)
@@ -255,6 +254,7 @@ namespace ShelfForge.Epub.Repair
             if (options.AddMissingImageAlt) changed |= AddMissingImageAltAttributes(document, options, result);
             if (options.RepairBlockquoteInlineContent) changed |= RepairBlockquotes(document, result);
             if (options.RepairEmptyNavigationAnchors) changed |= RepairEmptyNavigationAnchors(document, result);
+            if (options.RepairInvalidXmlIds) changed |= RepairInvalidXmlIds(document, result);
             if (options.RepairDuplicateIds) changed |= RepairDuplicateIds(document, result);
             if (isEpub2 && options.RemoveEpubTypeFromEpub2Xhtml) changed |= RemoveEpubTypeAttributes(document, result);
             if (isEpub2 && options.ReplaceUnsupportedEpub2Elements) changed |= ReplaceUnsupportedEpub2Elements(document, result);
@@ -576,15 +576,91 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        private static bool RepairInvalidXmlIds(XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var elements = document.Root is null
+                ? []
+                : document.Root
+                    .DescendantsAndSelf()
+                    .ToList();
+
+            var usedIds = elements
+                .Select(x => x.Attribute("id")?.Value)
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => x!)
+                .Where(IsValidXmlId)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var idMappings = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            var elementsWithIds = elements
+                .Where(x => x.Attribute("id") is not null)
+                .ToList();
+
+            foreach (var element in elementsWithIds)
+            {
+                var idAttribute = element.Attribute("id");
+
+                if (idAttribute is null)
+                    continue;
+
+                var id = idAttribute.Value;
+
+                if (IsValidXmlId(id))
+                    continue;
+
+                var newId = BuildValidXmlId(id, usedIds);
+                idAttribute.Value = newId;
+
+                if (!idMappings.ContainsKey(id))
+                    idMappings.Add(id, newId);
+
+                result.InvalidXmlIdFixedCount++;
+                changed = true;
+            }
+
+            if (idMappings.Count == 0)
+                return changed;
+
+            var hrefAttributes = elements
+                .SelectMany(x => x.Attributes())
+                .Where(x => x.Name.LocalName == "href")
+                .ToList();
+
+            foreach (var hrefAttribute in hrefAttributes)
+            {
+                var href = hrefAttribute.Value;
+                var hashIndex = href.IndexOf('#');
+
+                if (hashIndex < 0)
+                    continue;
+
+                var fragment = href[(hashIndex + 1)..];
+
+                if (!idMappings.TryGetValue(fragment, out var newFragment))
+                    continue;
+
+                hrefAttribute.Value = $"{href[..(hashIndex + 1)]}{newFragment}";
+                changed = true;
+            }
+
+            return changed;
+        }
+
         private static bool RepairDuplicateIds(XDocument document, EpubXhtmlRepairResult result)
         {
             var changed = false;
 
             var usedIds = new HashSet<string>(StringComparer.Ordinal);
-            var elementsWithIds = document
-                .Descendants()
-                .Where(x => x.Attribute("id") is not null)
-                .ToList();
+
+            var elementsWithIds = document.Root is null
+                ? []
+                : document.Root
+                    .DescendantsAndSelf()
+                    .Where(x => x.Attribute("id") is not null)
+                    .ToList();
 
             foreach (var element in elementsWithIds)
             {
@@ -659,10 +735,12 @@ namespace ShelfForge.Epub.Repair
 
             var fallbackNamespace = document.Root?.Name.Namespace ?? XNamespace.Get("http://www.w3.org/1999/xhtml");
 
-            var elements = document
-                .Descendants()
-                .Where(x => unsupportedElementNames.Contains(x.Name.LocalName))
-                .ToList();
+            var elements = document.Root is null
+                ? []
+                : document.Root
+                    .DescendantsAndSelf()
+                    .Where(x => unsupportedElementNames.Contains(x.Name.LocalName))
+                    .ToList();
 
             foreach (var element in elements)
             {
@@ -794,6 +872,28 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        private static List<string> IncludeArchiveXhtmlFiles(string workDirectory, List<string> xhtmlPaths)
+        {
+            var results = new HashSet<string>(xhtmlPaths, StringComparer.OrdinalIgnoreCase);
+
+            var files = Directory
+                .EnumerateFiles(workDirectory, "*.*", SearchOption.AllDirectories)
+                .Where(x =>
+                    x.EndsWith(".xhtml", StringComparison.OrdinalIgnoreCase)
+                    || x.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            foreach (var file in files)
+            {
+                var relativePath = Path.GetRelativePath(workDirectory, file).Replace('\\', '/');
+                results.Add(EpubPathHelper.NormalizeArchivePath(relativePath));
+            }
+
+            return results
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
         private static bool IsEpub2(EpubXhtmlRepairResult result)
         {
             return result.EpubVersion?.StartsWith("2", StringComparison.OrdinalIgnoreCase) == true;
@@ -835,6 +935,56 @@ namespace ShelfForge.Epub.Repair
             if (href.Any(char.IsWhiteSpace)) return false;
 
             return Uri.TryCreate(href, UriKind.RelativeOrAbsolute, out _);
+        }
+
+        private static bool IsValidXmlId(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+
+            try
+            {
+                XmlConvert.VerifyNCName(value);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string BuildValidXmlId(string originalId, HashSet<string> usedIds)
+        {
+            var sanitized = new string(originalId
+                    .Trim()
+                    .Select(x => IsSafeXmlIdCharacter(x) ? x : '_')
+                    .ToArray());
+
+            if (string.IsNullOrWhiteSpace(sanitized))
+                sanitized = "sf_id";
+
+            if (!IsValidXmlId(sanitized))
+                sanitized = $"sf_{sanitized.Trim('_')}";
+
+            if (string.IsNullOrWhiteSpace(sanitized) || !IsValidXmlId(sanitized))
+                sanitized = "sf_id";
+
+            var candidate = sanitized;
+            var index = 2;
+
+            while (usedIds.Contains(candidate) || !IsValidXmlId(candidate))
+            {
+                candidate = $"{sanitized}_{index}";
+                index++;
+            }
+
+            usedIds.Add(candidate);
+            return candidate;
+        }
+
+        private static bool IsSafeXmlIdCharacter(char value)
+        {
+            return char.IsLetterOrDigit(value)
+                   || value is '_' or '-' or '.';
         }
 
         private static bool IsAllowedReplacementDivAttribute(XAttribute attribute)

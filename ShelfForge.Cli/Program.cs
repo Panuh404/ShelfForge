@@ -488,6 +488,7 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                         RemoveUnsupportedEpub2Attributes = !HasFlag(args, "--keep-epub2-attributes"),
                         RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
                         RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
+                        RepairInvalidXmlIds = !HasFlag(args, "--keep-invalid-ids"),
                         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
                     });
 
@@ -502,6 +503,7 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                           $"blockquotes={repairResult.BlockquoteFixedCount}, " +
                           $"navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, " +
                           $"duplicateIds={repairResult.DuplicateIdFixedCount}, " +
+                          $"invalidIds={repairResult.InvalidXmlIdFixedCount}, " +
                           $"epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, " +
                           $"svgProps={repairResult.OpfSvgPropertyFixedCount}, " +
                           $"roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}, " +
@@ -834,6 +836,7 @@ static async Task<int> RepairXhtmlCommandAsync(string[] args)
         RemoveUnsupportedEpub2Attributes = !HasFlag(args, "--keep-epub2-attributes"),
         RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
         RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
+        RepairInvalidXmlIds = !HasFlag(args, "--keep-invalid-ids"),
         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
     };
 
@@ -1761,6 +1764,7 @@ static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
     table.AddRow("Unsupported EPUB2 Attributes Removed", result.UnsupportedEpub2AttributeRemovedCount.ToString());
     table.AddRow("Broken Stylesheet Links Removed", result.BrokenStylesheetLinkRemovedCount.ToString());
     table.AddRow("Invalid Hrefs Fixed", result.InvalidHrefFixedCount.ToString());
+    table.AddRow("Invalid XML IDs Fixed", result.InvalidXmlIdFixedCount.ToString());
 
     AnsiConsole.Write(table);
 

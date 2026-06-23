@@ -278,7 +278,13 @@ namespace ShelfForge.Epub.Navigation
 
             if (options.NormalizePlayOrder)
             {
-                NormalizePlayOrder(navMap, result);
+                var currentNavPoints = navMap
+                    .Descendants()
+                    .Where(x => x.Name.LocalName == "navPoint")
+                    .ToList();
+
+                if (NormalizePlayOrder(currentNavPoints, result))
+                    result.NcxUpdated = true;
             }
         }
 
@@ -422,26 +428,47 @@ namespace ShelfForge.Epub.Navigation
             }
         }
 
-        private static void NormalizePlayOrder(XElement navMap, EpubNavigationNormalizationResult result)
+        private static bool NormalizePlayOrder(List<XElement> navPoints, EpubNavigationNormalizationResult result)
         {
-            var navPoints = navMap
-                .Descendants()
-                .Where(x => x.Name.LocalName == "navPoint")
-                .ToList();
+            var changed = false;
+            var nextPlayOrder = 1;
 
-            for (var index = 0; index < navPoints.Count; index++)
+            var playOrderByTarget = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var navPoint in navPoints)
             {
-                var expected = (index + 1).ToString();
-                var navPoint = navPoints[index];
-                var current = navPoint.Attribute("playOrder")?.Value;
+                var content = GetDirectChild(navPoint, "content");
+                var src = NormalizeHref(content?.Attribute("src")?.Value ?? string.Empty);
 
-                if (string.Equals(current, expected, StringComparison.Ordinal))
+                int playOrder;
+
+                if (!string.IsNullOrWhiteSpace(src))
+                {
+                    if (!playOrderByTarget.TryGetValue(src, out playOrder))
+                    {
+                        playOrder = nextPlayOrder;
+                        playOrderByTarget.Add(src, playOrder);
+                        nextPlayOrder++;
+                    }
+                }
+                else
+                {
+                    playOrder = nextPlayOrder;
+                    nextPlayOrder++;
+                }
+
+                var existingAttribute = navPoint.Attribute("playOrder");
+                var existingValue = existingAttribute?.Value;
+
+                if (existingValue == playOrder.ToString())
                     continue;
 
-                navPoint.SetAttributeValue("playOrder", expected);
+                navPoint.SetAttributeValue("playOrder", playOrder.ToString());
                 result.PlayOrderUpdatedCount++;
-                result.NcxUpdated = true;
+                changed = true;
             }
+
+            return changed;
         }
 
         private static string BuildNavPointId(int index, HashSet<string> seenIds)

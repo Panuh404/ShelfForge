@@ -258,6 +258,9 @@ namespace ShelfForge.Epub.Repair
             if (options.RepairDuplicateIds) changed |= RepairDuplicateIds(document, result);
             if (isEpub2 && options.RemoveEpubTypeFromEpub2Xhtml) changed |= RemoveEpubTypeAttributes(document, result);
             if (isEpub2 && options.ReplaceUnsupportedEpub2Elements) changed |= ReplaceUnsupportedEpub2Elements(document, result);
+            if (isEpub2 && options.RemoveUnsupportedEpub2Attributes) changed |= RemoveUnsupportedEpub2Attributes(document, result);
+            if (options.RemoveBrokenStylesheetLinks) changed |= RemoveBrokenStylesheetLinks(workDirectory, xhtmlArchivePath, document, result);
+            if (options.RepairInvalidHrefAttributes) changed |= RepairInvalidHrefAttributes(document, result);
             if (!changed) return false;
 
             await SaveXmlAsync(document, xhtmlPhysicalPath, ct);
@@ -661,9 +664,118 @@ namespace ShelfForge.Epub.Repair
 
             foreach (var element in elements)
             {
-                var replacement = new XElement(element.Name.Namespace + "div", element.Attributes(), element.Nodes());
+                var replacement = new XElement(
+                    element.Name.Namespace + "div",
+                    element.Attributes()
+                        .Where(x => x.Name.LocalName is not "type" and not "hidden")
+                        .Where(x => !x.Name.LocalName.StartsWith("data-", StringComparison.OrdinalIgnoreCase)),
+                    element.Nodes());
+
                 element.ReplaceWith(replacement);
+
                 result.UnsupportedEpub2ElementReplacedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool RemoveUnsupportedEpub2Attributes(XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var attributes = document
+                .Descendants()
+                .SelectMany(x => x.Attributes())
+                .Where(IsUnsupportedEpub2Attribute)
+                .ToList();
+
+            foreach (var attribute in attributes)
+            {
+                attribute.Remove();
+                result.UnsupportedEpub2AttributeRemovedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool IsUnsupportedEpub2Attribute(XAttribute attribute)
+        {
+            if (attribute.Name.LocalName.StartsWith("data-", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (string.Equals(attribute.Name.LocalName, "hidden", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            return false;
+        }
+
+        private static bool RemoveBrokenStylesheetLinks(string workDirectory, string xhtmlArchivePath, XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+            var xhtmlDirectory = EpubPathHelper.GetArchiveDirectory(xhtmlArchivePath);
+
+            var links = document
+                .Descendants()
+                .Where(x => x.Name.LocalName == "link")
+                .Where(x =>
+                    (x.Attribute("rel")?.Value ?? string.Empty)
+                    .Contains("stylesheet", StringComparison.OrdinalIgnoreCase))
+                .Where(x => !IsExternalHref(x.Attribute("href")?.Value ?? string.Empty))
+                .ToList();
+
+            foreach (var link in links)
+            {
+                var href = link.Attribute("href")?.Value?.Trim();
+
+                if (string.IsNullOrWhiteSpace(href))
+                {
+                    link.Remove();
+                    result.BrokenStylesheetLinkRemovedCount++;
+                    changed = true;
+                    continue;
+                }
+
+                var targetArchivePath = EpubPathHelper.CombineArchivePath(xhtmlDirectory, href);
+                var targetPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, targetArchivePath);
+                
+                if (File.Exists(targetPhysicalPath)) continue;
+
+                link.Remove();
+                result.BrokenStylesheetLinkRemovedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool RepairInvalidHrefAttributes(XDocument document, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+
+            var hrefAttributes = document
+                .Descendants()
+                .SelectMany(x => x.Attributes())
+                .Where(x => x.Name.LocalName == "href")
+                .ToList();
+
+            foreach (var attribute in hrefAttributes)
+            {
+                var href = attribute.Value;
+                if (IsValidHref(href)) continue;
+                var fixedHref = TryFixHref(href);
+
+                if (fixedHref is not null && IsValidHref(fixedHref))
+                {
+                    attribute.Value = fixedHref;
+                }
+                else
+                {
+                    attribute.Remove();
+                }
+
+                result.InvalidHrefFixedCount++;
                 changed = true;
             }
 
@@ -701,6 +813,36 @@ namespace ShelfForge.Epub.Repair
         private static bool IsInsideNavigationElement(XElement element)
         {
             return element.Ancestors().Any(x => x.Name.LocalName == "nav");
+        }
+
+        private static bool IsValidHref(string href)
+        {
+            if (string.IsNullOrWhiteSpace(href)) return false;
+            if (href.Any(char.IsControl)) return false;
+            if (href.Any(x => x is '<' or '>' or '"')) return false;
+            if (href.Any(char.IsWhiteSpace)) return false;
+
+            return Uri.TryCreate(href, UriKind.RelativeOrAbsolute, out _);
+        }
+
+        private static string? TryFixHref(string href)
+        {
+            href = href
+                .Trim()
+                .Replace('\\', '/');
+
+            if (string.IsNullOrWhiteSpace(href)) return null;
+            if (href.Any(x => x is '<' or '>' or '"')) return null;
+            href = string.Join("%20", href.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+            return href;
+        }
+
+        private static bool IsExternalHref(string href)
+        {
+            if (string.IsNullOrWhiteSpace(href))
+                return false;
+
+            return href.Contains(':', StringComparison.Ordinal);
         }
 
         private static string BuildLabelFromHref(string href)

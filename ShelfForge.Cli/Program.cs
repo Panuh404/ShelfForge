@@ -485,6 +485,9 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                         RemoveOrphanedOpfMetaRefinements = !HasFlag(args, "--keep-orphaned-refines"),
                         RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
                         ReplaceUnsupportedEpub2Elements = !HasFlag(args, "--keep-epub2-elements"),
+                        RemoveUnsupportedEpub2Attributes = !HasFlag(args, "--keep-epub2-attributes"),
+                        RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
+                        RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
                         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
                     });
 
@@ -495,7 +498,18 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                 OutputPath = nextPath,
                 Completed = repairResult.Completed,
                 Successful = repairResult.IsSuccessful,
-                Details = $"alt={repairResult.MissingAltFixedCount}, blockquotes={repairResult.BlockquoteFixedCount}, navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, duplicateIds={repairResult.DuplicateIdFixedCount}, epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, svgProps={repairResult.OpfSvgPropertyFixedCount}, roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}, orphanRefinesRemoved={repairResult.OrphanedOpfMetaRefinementRemovedCount}, epub2Elements={repairResult.UnsupportedEpub2ElementReplacedCount}",
+                Details = $"alt={repairResult.MissingAltFixedCount}, " +
+                          $"blockquotes={repairResult.BlockquoteFixedCount}, " +
+                          $"navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, " +
+                          $"duplicateIds={repairResult.DuplicateIdFixedCount}, " +
+                          $"epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, " +
+                          $"svgProps={repairResult.OpfSvgPropertyFixedCount}, " +
+                          $"roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}, " +
+                          $"orphanRefinesRemoved={repairResult.OrphanedOpfMetaRefinementRemovedCount}, " +
+                          $"epub2Elements={repairResult.UnsupportedEpub2ElementReplacedCount}, " +
+                          $"epub2Attrs={repairResult.UnsupportedEpub2AttributeRemovedCount}, " +
+                          $"brokenCss={repairResult.BrokenStylesheetLinkRemovedCount}, " +
+                          $"hrefsFixed={repairResult.InvalidHrefFixedCount}",
                 ErrorMessage = repairResult.ErrorMessage
             });
 
@@ -817,6 +831,9 @@ static async Task<int> RepairXhtmlCommandAsync(string[] args)
         RemoveOrphanedOpfMetaRefinements = !HasFlag(args, "--keep-orphaned-refines"),
         RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
         ReplaceUnsupportedEpub2Elements = !HasFlag(args, "--keep-epub2-elements"),
+        RemoveUnsupportedEpub2Attributes = !HasFlag(args, "--keep-epub2-attributes"),
+        RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
+        RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
     };
 
@@ -1023,7 +1040,7 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge clean <input.epub> <output.epub> [--epubcheck <path>] [--java <path>] [--no-validate]");
     AnsiConsole.WriteLine("  shelfforge clean-batch <input-folder> <output-folder> [--epubcheck <path>] [--java <path>] [--no-validate] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
     AnsiConsole.WriteLine("  shelfforge normalize-navigation <input.epub> <output.epub> [--keep-labels] [--keep-play-order] [--keep-ids] [--remove-duplicates] [--remove-missing-targets]");
-    AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--no-nav-anchors] [--default-alt <text>]");
+    AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--no-nav-anchors] [--keep-epub-type] [--keep-epub2-elements] [--keep-epub2-attributes] [--keep-broken-stylesheets] [--keep-invalid-hrefs] [--default-alt <text>]");
     AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
     AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
@@ -1741,6 +1758,9 @@ static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
     table.AddRow("EPUB Version", Escape(result.EpubVersion));
     table.AddRow("Orphaned Meta Refines Removed", result.OrphanedOpfMetaRefinementRemovedCount.ToString());
     table.AddRow("Unsupported EPUB2 Elements Replaced", result.UnsupportedEpub2ElementReplacedCount.ToString());
+    table.AddRow("Unsupported EPUB2 Attributes Removed", result.UnsupportedEpub2AttributeRemovedCount.ToString());
+    table.AddRow("Broken Stylesheet Links Removed", result.BrokenStylesheetLinkRemovedCount.ToString());
+    table.AddRow("Invalid Hrefs Fixed", result.InvalidHrefFixedCount.ToString());
 
     AnsiConsole.Write(table);
 

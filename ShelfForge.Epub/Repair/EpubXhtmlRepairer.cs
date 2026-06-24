@@ -298,6 +298,8 @@ namespace ShelfForge.Epub.Repair
             return true;
         }
 
+        #region OPF Repair
+
         private static async Task<bool> RepairOpfAsync(string workDirectory, XDocument opfDocument, string opfPath, List<string> xhtmlPaths,
             EpubXhtmlRepairOptions options, EpubXhtmlRepairResult result, CancellationToken ct)
         {
@@ -317,6 +319,10 @@ namespace ShelfForge.Epub.Repair
 
             return changed;
         }
+
+        #endregion
+
+        #region Fragment Repair
 
         private static async Task<bool> RepairXhtmlFragmentReferencesAsync(string workDirectory, List<string> xhtmlPaths, Dictionary<string, 
             Dictionary<string, string>> idMappingsByArchivePath, EpubXhtmlRepairResult result, CancellationToken ct)
@@ -432,6 +438,10 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        #endregion
+
+        #region OPF Fragment Repair
+
         private static async Task<bool> RepairOpfFragmentReferencesAsync(string workDirectory, XDocument opfDocument, string opfPath, 
             Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, EpubXhtmlRepairResult result, CancellationToken ct)
         {
@@ -501,6 +511,10 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        #endregion
+
+        #region OPF Content Repair
+
         private static async Task<bool> RepairSvgManifestPropertiesAsync(string workDirectory, XDocument opfDocument, string opfPath,
             List<string> xhtmlPaths, EpubXhtmlRepairResult result, CancellationToken ct)
         {
@@ -554,6 +568,10 @@ namespace ShelfForge.Epub.Repair
 
             return changed;
         }
+
+        #endregion
+
+        #region XHTML Content Repair
 
         private static bool AddMissingImageAltAttributes(XDocument document, EpubXhtmlRepairOptions options, EpubXhtmlRepairResult result)
         {
@@ -670,6 +688,10 @@ namespace ShelfForge.Epub.Repair
             }
             inlineBuffer.Clear();
         }
+
+        #endregion
+
+        #region OPF Metadata Repair
 
         private static bool EnsureManifestProperty(XElement item, string property)
         {
@@ -790,6 +812,10 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        #endregion
+
+        #region ID Repair
+
         private static bool RepairInvalidXmlIds(XDocument document, string xhtmlArchivePath, Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, EpubXhtmlRepairResult result)
         {
             var changed = false;
@@ -903,6 +929,10 @@ namespace ShelfForge.Epub.Repair
             return fallback;
         }
 
+        #endregion
+
+        #region EPUB 2 XHTML Repair
+
         private static bool RemoveEpubTypeAttributes(XDocument document, EpubXhtmlRepairResult result)
         {
             var changed = false;
@@ -971,6 +1001,10 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        #endregion
+
+        #region Navigation Repair
+
         private static bool RepairNonSpineNavigationLinks(XDocument document, string xhtmlArchivePath, HashSet<string> spineXhtmlPaths, EpubXhtmlRepairResult result)
         {
             var changed = false;
@@ -1008,6 +1042,10 @@ namespace ShelfForge.Epub.Repair
 
             return changed;
         }
+
+        #endregion
+
+        #region Link Repair
 
         private static bool RepairBrokenImageSources(string workDirectory, string xhtmlArchivePath, XDocument document, string? coverImageArchivePath,
             EpubXhtmlRepairResult result)
@@ -1084,6 +1122,10 @@ namespace ShelfForge.Epub.Repair
 
             return changed;
         }
+
+        #endregion
+
+        #region Stylesheet Repair
 
         private static bool RemoveUnsupportedEpub2Attributes(XDocument document, EpubXhtmlRepairResult result)
         {
@@ -1196,6 +1238,10 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
+        #endregion
+
+        #region Archive Scanning
+
         private static List<string> IncludeArchiveXhtmlFiles(string workDirectory, List<string> xhtmlPaths)
         {
             var results = new HashSet<string>(xhtmlPaths, StringComparer.OrdinalIgnoreCase);
@@ -1217,6 +1263,10 @@ namespace ShelfForge.Epub.Repair
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
+
+        #endregion
+
+        #region OPF Interpretation
 
         private static HashSet<string> ReadSpineXhtmlItems(XDocument opfDocument, string opfPath)
         {
@@ -1288,6 +1338,10 @@ namespace ShelfForge.Epub.Repair
                 ? null
                 : EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(opfDirectory, fallbackCover.Href));
         }
+
+        #endregion
+
+        #region Classification Helpers
 
         private static bool IsEpub2(EpubXhtmlRepairResult result)
         {
@@ -1388,6 +1442,10 @@ namespace ShelfForge.Epub.Repair
                    || value is '_' or '-' or '.';
         }
 
+        #endregion
+
+        #region XML and IO Helpers
+
         private static bool IsAllowedReplacementDivAttribute(XAttribute attribute)
         {
             if (attribute.IsNamespaceDeclaration)
@@ -1480,6 +1538,8 @@ namespace ShelfForge.Epub.Repair
         }
 
         private sealed record ManifestItemInfo(string Id, string Href, string MediaType, string Properties);
+
+        #endregion
 
         private static string CreateTemporaryWorkDirectory()
         {

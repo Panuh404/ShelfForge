@@ -319,6 +319,30 @@ static async Task<int> CleanCommandAsync(string[] args)
 
     PrintCleanPipelineResult(result);
 
+    if (result.ValidationMessages.Count > 0)
+    {
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine("[bold]Validation Messages[/]");
+
+        var messagesTable = new Table()
+            .Border(TableBorder.Rounded)
+            .AddColumn("Severity")
+            .AddColumn("Code")
+            .AddColumn("Location")
+            .AddColumn("Message");
+
+        foreach (var message in result.ValidationMessages)
+        {
+            messagesTable.AddRow(
+                Escape(message.Severity),
+                Escape(message.Code),
+                Escape(message.Location),
+                Escape(message.Message));
+        }
+
+        AnsiConsole.Write(messagesTable);
+    }
+
     if (!result.Completed) return 2;
     return result.Successful ? 0 : 2;
 }
@@ -489,6 +513,8 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                         RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
                         RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
                         RepairInvalidXmlIds = !HasFlag(args, "--keep-invalid-ids"),
+                        RepairOpfFragmentReferences = !HasFlag(args, "--keep-opf-fragments"),
+                        RepairXhtmlFragmentReferences = !HasFlag(args, "--keep-xhtml-fragments"),
                         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
                     });
 
@@ -504,6 +530,8 @@ static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, s
                           $"navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, " +
                           $"duplicateIds={repairResult.DuplicateIdFixedCount}, " +
                           $"invalidIds={repairResult.InvalidXmlIdFixedCount}, " +
+                          $"opfFragments={repairResult.OpfFragmentReferenceFixedCount}, " +
+                          $"xhtmlFragments={repairResult.XhtmlFragmentReferenceFixedCount}, " +
                           $"epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, " +
                           $"svgProps={repairResult.OpfSvgPropertyFixedCount}, " +
                           $"roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}, " +
@@ -837,6 +865,8 @@ static async Task<int> RepairXhtmlCommandAsync(string[] args)
         RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
         RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
         RepairInvalidXmlIds = !HasFlag(args, "--keep-invalid-ids"),
+        RepairOpfFragmentReferences = !HasFlag(args, "--keep-opf-fragments"),
+        RepairXhtmlFragmentReferences = !HasFlag(args, "--keep-xhtml-fragments"),
         DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
     };
 
@@ -1765,6 +1795,8 @@ static void PrintXhtmlRepairResult(EpubXhtmlRepairResult result)
     table.AddRow("Broken Stylesheet Links Removed", result.BrokenStylesheetLinkRemovedCount.ToString());
     table.AddRow("Invalid Hrefs Fixed", result.InvalidHrefFixedCount.ToString());
     table.AddRow("Invalid XML IDs Fixed", result.InvalidXmlIdFixedCount.ToString());
+    table.AddRow("OPF Fragment References Fixed", result.OpfFragmentReferenceFixedCount.ToString());
+    table.AddRow("XHTML Fragment References Fixed", result.XhtmlFragmentReferenceFixedCount.ToString());
 
     AnsiConsole.Write(table);
 

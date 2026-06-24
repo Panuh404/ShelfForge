@@ -24,6 +24,7 @@ namespace ShelfForge.Epub.Navigation
         public int MissingTargetsRemovedCount { get; set; }
         public int DuplicateTargetCount { get; set; }
         public int DuplicateTargetsRemovedCount { get; set; }
+        public int FragmentReferencesFixedCount { get; set; }
         public bool NcxUpdated { get; set; }
 
         public List<DiagnosticMessage> Diagnostics { get; } = [];

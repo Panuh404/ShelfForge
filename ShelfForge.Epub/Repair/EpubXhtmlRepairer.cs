@@ -15,7 +15,8 @@ namespace ShelfForge.Epub.Repair
             "address", "blockquote", "del", "div", "dl", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "ins", "noscript", "ol", "p", "pre", "script", "table", "ul", "svg" 
         ];
 
-        public async Task<EpubXhtmlRepairResult> RepairAsync(string inputEpubPath, string outputEpubPath,  EpubXhtmlRepairOptions? options = null, CancellationToken ct = default)
+        public async Task<EpubXhtmlRepairResult> RepairAsync(string inputEpubPath, string outputEpubPath,  EpubXhtmlRepairOptions? options = null, 
+            CancellationToken ct = default)
         {
             options ??= new EpubXhtmlRepairOptions();
             var result = new EpubXhtmlRepairResult
@@ -49,12 +50,28 @@ namespace ShelfForge.Epub.Repair
                 {
                     await SaveXmlAsync(opfDocument, opfPhysicalPath, ct);
                 }
-                
+
+                var idMappingsByArchivePath = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
                 foreach (var xhtmlPath in xhtmlPaths)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var updated = await RepairXhtmlAsync(workDirectory, xhtmlPath, options, result, IsEpub2(result), ct);
+                    var updated = await RepairXhtmlAsync(workDirectory, xhtmlPath, options, result, IsEpub2(result), idMappingsByArchivePath, ct);
                     if (updated) result.UpdatedXhtmlCount++;
+                }
+
+                if (options.RepairXhtmlFragmentReferences)
+                {
+                    var xhtmlFragmentChanged = await RepairXhtmlFragmentReferencesAsync(workDirectory, xhtmlPaths, idMappingsByArchivePath, result, ct);
+                    if (xhtmlFragmentChanged) result.UpdatedXhtmlCount++;
+                }
+
+                if (options.RepairOpfFragmentReferences)
+                {
+                    var opfFragmentChanged = await RepairOpfFragmentReferencesAsync(workDirectory, opfDocument, opfPath, idMappingsByArchivePath, result, ct);
+                    if (opfFragmentChanged)
+                    {
+                        await SaveXmlAsync(opfDocument, opfPhysicalPath, ct);
+                    }
                 }
 
                 EpubArchiveWriter.RebuildFromDirectory(workDirectory, outputEpubPath, opfPath);
@@ -220,8 +237,8 @@ namespace ShelfForge.Epub.Repair
                    || href.EndsWith(".html", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static async Task<bool> RepairXhtmlAsync(string workDirectory, string xhtmlArchivePath, EpubXhtmlRepairOptions options,
-            EpubXhtmlRepairResult result, bool isEpub2, CancellationToken ct)
+        private static async Task<bool> RepairXhtmlAsync(string workDirectory, string xhtmlArchivePath, EpubXhtmlRepairOptions options, EpubXhtmlRepairResult result,
+            bool isEpub2, Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, CancellationToken ct)
         {
             var xhtmlPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, xhtmlArchivePath);
             if (!File.Exists(xhtmlPhysicalPath))
@@ -254,7 +271,7 @@ namespace ShelfForge.Epub.Repair
             if (options.AddMissingImageAlt) changed |= AddMissingImageAltAttributes(document, options, result);
             if (options.RepairBlockquoteInlineContent) changed |= RepairBlockquotes(document, result);
             if (options.RepairEmptyNavigationAnchors) changed |= RepairEmptyNavigationAnchors(document, result);
-            if (options.RepairInvalidXmlIds) changed |= RepairInvalidXmlIds(document, result);
+            if (options.RepairInvalidXmlIds) changed |= RepairInvalidXmlIds(document, xhtmlArchivePath, idMappingsByArchivePath, result);
             if (options.RepairDuplicateIds) changed |= RepairDuplicateIds(document, result);
             if (isEpub2 && options.RemoveEpubTypeFromEpub2Xhtml) changed |= RemoveEpubTypeAttributes(document, result);
             if (isEpub2 && options.ReplaceUnsupportedEpub2Elements) changed |= ReplaceUnsupportedEpub2Elements(document, result);
@@ -283,6 +300,189 @@ namespace ShelfForge.Epub.Repair
 
             if (options.RemoveUnsupportedOpfPageProgressionDirection)
                 changed |= RemoveUnsupportedPageProgressionDirection(opfDocument, result);
+
+            return changed;
+        }
+
+        private static async Task<bool> RepairXhtmlFragmentReferencesAsync(string workDirectory, List<string> xhtmlPaths, Dictionary<string, 
+            Dictionary<string, string>> idMappingsByArchivePath, EpubXhtmlRepairResult result, CancellationToken ct)
+        {
+            var anyChanged = false;
+
+            foreach (var xhtmlPath in xhtmlPaths)
+            {
+                ct.ThrowIfCancellationRequested();
+                
+                var physicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, xhtmlPath);
+                if (!File.Exists(physicalPath)) continue;
+
+                XDocument document;
+
+                try
+                {
+                    document = await LoadXmlAsync(physicalPath, ct);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                var changed = await RepairXhtmlFragmentReferencesInDocumentAsync(workDirectory, xhtmlPath, document, idMappingsByArchivePath, result, ct);
+                if (!changed) continue;
+
+                await SaveXmlAsync(document, physicalPath, ct); 
+                anyChanged = true;
+            }
+
+            return anyChanged;
+        }
+
+        private static async Task<bool> RepairXhtmlFragmentReferencesInDocumentAsync(string workDirectory, string sourceXhtmlPath, XDocument document,
+            Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, EpubXhtmlRepairResult result, CancellationToken ct)
+        {
+            var changed = false;
+            var sourceDirectory = EpubPathHelper.GetArchiveDirectory(sourceXhtmlPath);
+
+            var hrefAttributes = document.Root is null
+                ? []
+                : document.Root
+                    .DescendantsAndSelf()
+                    .SelectMany(x => x.Attributes())
+                    .Where(x => x.Name.LocalName == "href")
+                    .Where(x => x.Value.Contains('#', StringComparison.Ordinal))
+                    .Where(x => !IsExternalHref(x.Value))
+                    .ToList();
+
+            foreach (var hrefAttribute in hrefAttributes)
+            {
+                var href = hrefAttribute.Value.Trim();
+                var hashIndex = href.IndexOf('#');
+                if (hashIndex < 0) continue;
+
+                var pathPart = href[..hashIndex];
+                var fragment = href[(hashIndex + 1)..];
+
+                if (string.IsNullOrWhiteSpace(fragment)) continue;
+
+                var targetArchivePath = string.IsNullOrWhiteSpace(pathPart)
+                    ? EpubPathHelper.NormalizeArchivePath(sourceXhtmlPath)
+                    : EpubPathHelper.CombineArchivePath(
+                        sourceDirectory,
+                        pathPart);
+
+                if (idMappingsByArchivePath.TryGetValue(targetArchivePath, out var mappings)
+                    && mappings.TryGetValue(fragment, out var mappedFragment))
+                {
+                    hrefAttribute.Value = string.IsNullOrWhiteSpace(pathPart)
+                        ? $"#{mappedFragment}"
+                        : $"{pathPart}#{mappedFragment}";
+
+                    result.XhtmlFragmentReferenceFixedCount++;
+                    changed = true;
+                    continue;
+                }
+
+                var targetPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, targetArchivePath);
+
+                if (!File.Exists(targetPhysicalPath))
+                    continue;
+
+                XDocument targetDocument;
+
+                try
+                {
+                    targetDocument = await LoadXmlAsync(targetPhysicalPath, ct);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                var existingIds = targetDocument.Root is null
+                    ? new HashSet<string>(StringComparer.Ordinal)
+                    : targetDocument.Root
+                        .DescendantsAndSelf()
+                        .Select(x => x.Attribute("id")?.Value)
+                        .Where(x => !string.IsNullOrWhiteSpace(x))
+                        .Select(x => x!)
+                        .ToHashSet(StringComparer.Ordinal);
+
+                if (existingIds.Contains(fragment)) continue;
+                if (string.IsNullOrWhiteSpace(pathPart)) hrefAttribute.Remove();
+                else hrefAttribute.Value = pathPart;
+
+                result.XhtmlFragmentReferenceFixedCount++;
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static async Task<bool> RepairOpfFragmentReferencesAsync(string workDirectory, XDocument opfDocument, string opfPath, 
+            Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, EpubXhtmlRepairResult result, CancellationToken ct)
+        {
+            var changed = false;
+            var opfDirectory = EpubPathHelper.GetArchiveDirectory(opfPath);
+
+            var hrefAttributes = opfDocument
+                .Descendants()
+                .SelectMany(x => x.Attributes())
+                .Where(x => x.Name.LocalName == "href")
+                .Where(x => x.Value.Contains('#', StringComparison.Ordinal))
+                .ToList();
+
+            foreach (var hrefAttribute in hrefAttributes)
+            {
+                var href = hrefAttribute.Value.Trim();
+                var hashIndex = href.IndexOf('#');
+                if (hashIndex < 0) continue;
+
+                var pathPart = href[..hashIndex];
+                var fragment = href[(hashIndex + 1)..];
+
+                if (string.IsNullOrWhiteSpace(pathPart) || string.IsNullOrWhiteSpace(fragment))
+                    continue;
+
+                var targetArchivePath = EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(opfDirectory, pathPart));
+
+                if (idMappingsByArchivePath.TryGetValue(targetArchivePath, out var mappings)
+                    && mappings.TryGetValue(fragment, out var mappedFragment))
+                {
+                    hrefAttribute.Value = $"{pathPart}#{mappedFragment}";
+                    result.OpfFragmentReferenceFixedCount++;
+                    changed = true;
+                    continue;
+                }
+
+                var targetPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, targetArchivePath);
+                if (!File.Exists(targetPhysicalPath)) continue;
+                XDocument targetDocument;
+
+                try
+                {
+                    targetDocument = await LoadXmlAsync(targetPhysicalPath, ct);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                var existingIds = targetDocument.Root is null
+                    ? new HashSet<string>(StringComparer.Ordinal)
+                    : targetDocument.Root
+                        .DescendantsAndSelf()
+                        .Select(x => x.Attribute("id")?.Value)
+                        .Where(x => !string.IsNullOrWhiteSpace(x))
+                        .Select(x => x!)
+                        .ToHashSet(StringComparer.Ordinal);
+
+                if (existingIds.Contains(fragment))
+                    continue;
+
+                hrefAttribute.Value = pathPart;
+                result.OpfFragmentReferenceFixedCount++;
+                changed = true;
+            }
 
             return changed;
         }
@@ -576,7 +776,7 @@ namespace ShelfForge.Epub.Repair
             return changed;
         }
 
-        private static bool RepairInvalidXmlIds(XDocument document, EpubXhtmlRepairResult result)
+        private static bool RepairInvalidXmlIds(XDocument document, string xhtmlArchivePath, Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, EpubXhtmlRepairResult result)
         {
             var changed = false;
 
@@ -593,7 +793,7 @@ namespace ShelfForge.Epub.Repair
                 .Where(IsValidXmlId)
                 .ToHashSet(StringComparer.Ordinal);
 
-            var idMappings = new Dictionary<string, string>(StringComparer.Ordinal);
+            var pathMappings = new Dictionary<string, string>(StringComparer.Ordinal);
 
             var elementsWithIds = elements
                 .Where(x => x.Attribute("id") is not null)
@@ -602,27 +802,24 @@ namespace ShelfForge.Epub.Repair
             foreach (var element in elementsWithIds)
             {
                 var idAttribute = element.Attribute("id");
+                if (idAttribute is null) continue;
 
-                if (idAttribute is null)
-                    continue;
+                var oldId = idAttribute.Value;
+                if (IsValidXmlId(oldId)) continue;
 
-                var id = idAttribute.Value;
-
-                if (IsValidXmlId(id))
-                    continue;
-
-                var newId = BuildValidXmlId(id, usedIds);
+                var newId = BuildValidXmlId(oldId, usedIds);
                 idAttribute.Value = newId;
 
-                if (!idMappings.ContainsKey(id))
-                    idMappings.Add(id, newId);
+                pathMappings.TryAdd(oldId, newId);
 
                 result.InvalidXmlIdFixedCount++;
                 changed = true;
             }
 
-            if (idMappings.Count == 0)
+            if (pathMappings.Count == 0)
                 return changed;
+
+            idMappingsByArchivePath[EpubPathHelper.NormalizeArchivePath(xhtmlArchivePath)] = pathMappings;
 
             var hrefAttributes = elements
                 .SelectMany(x => x.Attributes())
@@ -633,13 +830,11 @@ namespace ShelfForge.Epub.Repair
             {
                 var href = hrefAttribute.Value;
                 var hashIndex = href.IndexOf('#');
-
-                if (hashIndex < 0)
-                    continue;
+                if (hashIndex < 0) continue;
 
                 var fragment = href[(hashIndex + 1)..];
 
-                if (!idMappings.TryGetValue(fragment, out var newFragment))
+                if (!pathMappings.TryGetValue(fragment, out var newFragment))
                     continue;
 
                 hrefAttribute.Value = $"{href[..(hashIndex + 1)]}{newFragment}";

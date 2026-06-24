@@ -1,8 +1,6 @@
 ﻿using ShelfForge.Core.Diagnostics;
 using ShelfForge.Epub.Internal;
-using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Xml;
 using System.Xml.Linq;
 
 namespace ShelfForge.Epub.Navigation
@@ -317,12 +315,21 @@ namespace ShelfForge.Epub.Navigation
 
                 var originalSrc = srcAttribute.Value;
                 var normalizedSrc = NormalizeHref(originalSrc);
-
+                
                 if (!string.Equals(originalSrc, normalizedSrc, StringComparison.Ordinal))
                 {
                     srcAttribute.Value = normalizedSrc;
                     result.ContentSrcNormalizedCount++;
                     result.NcxUpdated = true;
+                }
+
+                var fragmentFixedSrc = RepairNcxContentFragment(workDirectory, ncxPath, normalizedSrc, result);
+                if (!string.Equals(fragmentFixedSrc, normalizedSrc, StringComparison.Ordinal))
+                {
+                    srcAttribute.Value = fragmentFixedSrc;
+                    result.FragmentReferencesFixedCount++;
+                    result.NcxUpdated = true;
+                    normalizedSrc = fragmentFixedSrc;
                 }
 
                 if (IsExternalHref(normalizedSrc)) continue;
@@ -515,6 +522,125 @@ namespace ShelfForge.Epub.Navigation
         private static string NormalizeHref(string href)
         {
             return href.Trim().Replace('\\', '/');
+        }
+
+        private static string RepairNcxContentFragment(string workDirectory, string ncxPath, string src, EpubNavigationNormalizationResult result)
+        {
+            var fragmentIndex = src.IndexOf('#');
+            if (fragmentIndex < 0)
+                return src;
+
+            var pathPart = src[..fragmentIndex];
+            var fragment = src[(fragmentIndex + 1)..];
+
+            if (string.IsNullOrWhiteSpace(fragment))
+                return pathPart;
+
+            if (IsExternalHref(pathPart))
+                return src;
+
+            var sourceDirectory = EpubPathHelper.GetArchiveDirectory(ncxPath);
+            var targetArchivePath = string.IsNullOrWhiteSpace(pathPart)
+                ? ncxPath
+                : EpubPathHelper.CombineArchivePath(sourceDirectory, pathPart);
+
+            var targetPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, targetArchivePath);
+            if (!File.Exists(targetPhysicalPath))
+                return src;
+
+            XDocument targetDocument;
+
+            try
+            {
+                targetDocument = XDocument.Load(targetPhysicalPath);
+            }
+            catch
+            {
+                return src;
+            }
+
+            var existingIds = targetDocument.Root is null
+                ? []
+                : targetDocument.Root
+                    .DescendantsAndSelf()
+                .Select(x => x.Attribute("id")?.Value)
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => x!)
+                .ToHashSet(StringComparer.Ordinal);
+
+            if (existingIds.Contains(fragment))
+                return src;
+
+            var sanitizedFragment = BuildValidXmlFragmentId(fragment, existingIds);
+
+            if (sanitizedFragment is not null)
+            {
+                var repaired = string.IsNullOrWhiteSpace(pathPart)
+                    ? $"#{sanitizedFragment}"
+                    : $"{pathPart}#{sanitizedFragment}";
+
+                result.Diagnostics.Add(DiagnosticMessage.Info(
+                    "NCX_FRAGMENT_REPAIRED",
+                    $"Repaired NCX fragment reference '{fragment}' to '{sanitizedFragment}'.",
+                    ncxPath));
+
+                return repaired;
+            }
+
+            var stripped = pathPart;
+            result.Diagnostics.Add(DiagnosticMessage.Warning(
+                "NCX_FRAGMENT_REMOVED",
+                $"Removed missing NCX fragment '{fragment}'.",
+                ncxPath));
+
+            return stripped;
+        }
+
+        private static string? BuildValidXmlFragmentId(string originalFragment, HashSet<string> existingIds)
+        {
+            if (string.IsNullOrWhiteSpace(originalFragment))
+                return null;
+
+            if (IsValidXmlId(originalFragment) && existingIds.Contains(originalFragment))
+                return originalFragment;
+
+            var sanitized = new string(originalFragment
+                .Trim()
+                .Select(x => IsSafeXmlIdCharacter(x) ? x : '_')
+                .ToArray());
+
+            if (string.IsNullOrWhiteSpace(sanitized))
+                sanitized = "sf_id";
+
+            if (!IsValidXmlId(sanitized))
+                sanitized = $"sf_{sanitized.Trim('_')}";
+
+            if (string.IsNullOrWhiteSpace(sanitized) || !IsValidXmlId(sanitized))
+                sanitized = "sf_id";
+
+            return existingIds.Contains(sanitized) ? sanitized : null;
+        }
+
+        private static bool IsValidXmlId(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return false;
+
+            try
+            {
+                XmlConvert.VerifyNCName(value);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsSafeXmlIdCharacter(char value)
+        {
+            return char.IsLetterOrDigit(value)
+                   || value is '_' or '-' or '.';
         }
 
         private static string NormalizeLabel(string value)

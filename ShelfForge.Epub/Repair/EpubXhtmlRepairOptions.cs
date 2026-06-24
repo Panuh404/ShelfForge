@@ -20,6 +20,8 @@ namespace ShelfForge.Epub.Repair
         public bool RemoveBrokenStylesheetLinks { get; init; } = true;
         public bool RepairInvalidHrefAttributes { get; init; } = true;
         public bool RepairInvalidXmlIds { get; init; } = true;
+        public bool RepairOpfFragmentReferences { get; init; } = true;
+        public bool RepairXhtmlFragmentReferences { get; init; } = true;
         public string DefaultImageAltText { get; init; } = string.Empty;
     }
 }

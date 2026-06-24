@@ -42,6 +42,8 @@ namespace ShelfForge.Epub.Repair
                 var opfDocument = await LoadXmlAsync(opfPhysicalPath, ct);
                 result.EpubVersion = opfDocument.Root?.Attribute("version")?.Value?.Trim();
                 var xhtmlPaths = ReadXhtmlManifestItems(opfDocument, opfPath);
+                var spineXhtmlPaths = ReadSpineXhtmlItems(opfDocument, opfPath);
+                var coverImageArchivePath = FindCoverImageArchivePath(opfDocument, opfPath);
                 xhtmlPaths = IncludeArchiveXhtmlFiles(workDirectory, xhtmlPaths);
 
                 result.XhtmlResourceCount = xhtmlPaths.Count;
@@ -55,7 +57,16 @@ namespace ShelfForge.Epub.Repair
                 foreach (var xhtmlPath in xhtmlPaths)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var updated = await RepairXhtmlAsync(workDirectory, xhtmlPath, options, result, IsEpub2(result), idMappingsByArchivePath, ct);
+                    var updated = await RepairXhtmlAsync(
+                        workDirectory,
+                        xhtmlPath,
+                        options,
+                        result,
+                        IsEpub2(result),
+                        idMappingsByArchivePath,
+                        spineXhtmlPaths,
+                        coverImageArchivePath,
+                        ct);
                     if (updated) result.UpdatedXhtmlCount++;
                 }
 
@@ -238,7 +249,8 @@ namespace ShelfForge.Epub.Repair
         }
 
         private static async Task<bool> RepairXhtmlAsync(string workDirectory, string xhtmlArchivePath, EpubXhtmlRepairOptions options, EpubXhtmlRepairResult result,
-            bool isEpub2, Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, CancellationToken ct)
+            bool isEpub2, Dictionary<string, Dictionary<string, string>> idMappingsByArchivePath, HashSet<string> spineXhtmlPaths,
+            string? coverImageArchivePath, CancellationToken ct)
         {
             var xhtmlPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, xhtmlArchivePath);
             if (!File.Exists(xhtmlPhysicalPath))
@@ -276,6 +288,8 @@ namespace ShelfForge.Epub.Repair
             if (isEpub2 && options.RemoveEpubTypeFromEpub2Xhtml) changed |= RemoveEpubTypeAttributes(document, result);
             if (isEpub2 && options.ReplaceUnsupportedEpub2Elements) changed |= ReplaceUnsupportedEpub2Elements(document, result);
             if (isEpub2 && options.RemoveUnsupportedEpub2Attributes) changed |= RemoveUnsupportedEpub2Attributes(document, result);
+            if (isEpub2) changed |= RepairNonSpineNavigationLinks(document, xhtmlArchivePath, spineXhtmlPaths, result);
+            if (isEpub2) changed |= RepairBrokenImageSources(workDirectory, xhtmlArchivePath, document, coverImageArchivePath, result);
             if (options.RemoveBrokenStylesheetLinks) changed |= RemoveBrokenStylesheetLinks(workDirectory, xhtmlArchivePath, document, result);
             if (options.RepairInvalidHrefAttributes) changed |= RepairInvalidHrefAttributes(document, result);
             if (!changed) return false;
@@ -935,6 +949,7 @@ namespace ShelfForge.Epub.Repair
                 : document.Root
                     .DescendantsAndSelf()
                     .Where(x => unsupportedElementNames.Contains(x.Name.LocalName))
+                    .OrderByDescending(x => x.Ancestors().Count())
                     .ToList();
 
             foreach (var element in elements)
@@ -951,6 +966,120 @@ namespace ShelfForge.Epub.Repair
                 element.ReplaceWith(replacement);
                 result.UnsupportedEpub2ElementReplacedCount++;
                 changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool RepairNonSpineNavigationLinks(XDocument document, string xhtmlArchivePath, HashSet<string> spineXhtmlPaths, EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+            var currentDirectory = EpubPathHelper.GetArchiveDirectory(xhtmlArchivePath);
+
+            var anchors = document
+                .Descendants()
+                .Where(x => x.Name.LocalName == "a")
+                .Where(x => x.Attribute("href") is not null)
+                .ToList();
+
+            foreach (var anchor in anchors)
+            {
+                var href = anchor.Attribute("href")?.Value?.Trim();
+                if (string.IsNullOrWhiteSpace(href))
+                    continue;
+
+                if (IsExternalHref(href))
+                    continue;
+
+                var targetArchivePath = EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(currentDirectory, href));
+                if (spineXhtmlPaths.Contains(targetArchivePath))
+                    continue;
+
+                if (!IsXhtmlPath(targetArchivePath))
+                    continue;
+
+                anchor.Attribute("href")?.Remove();
+                result.Diagnostics.Add(DiagnosticMessage.Warning(
+                    "NON_SPINE_REFERENCE_REMOVED",
+                    $"Removed navigation link to non-spine resource '{href}'.",
+                    xhtmlArchivePath));
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private static bool RepairBrokenImageSources(string workDirectory, string xhtmlArchivePath, XDocument document, string? coverImageArchivePath,
+            EpubXhtmlRepairResult result)
+        {
+            var changed = false;
+            var xhtmlDirectory = EpubPathHelper.GetArchiveDirectory(xhtmlArchivePath);
+
+            var images = document
+                .Descendants()
+                .Where(x => x.Name.LocalName == "img")
+                .ToList();
+
+            foreach (var image in images)
+            {
+                var src = image.Attribute("src")?.Value?.Trim();
+                if (string.IsNullOrWhiteSpace(src))
+                    continue;
+
+                if (IsExternalHref(src))
+                    continue;
+
+                var targetArchivePath = EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(xhtmlDirectory, src));
+                var targetPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, targetArchivePath);
+
+                if (File.Exists(targetPhysicalPath))
+                    continue;
+
+                string? replacement = null;
+
+                if (!string.IsNullOrWhiteSpace(coverImageArchivePath))
+                {
+                    var coverPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, coverImageArchivePath);
+                    if (File.Exists(coverPhysicalPath))
+                    {
+                        replacement = EpubPathHelper.GetRelativeArchivePath(xhtmlDirectory, coverImageArchivePath);
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(replacement))
+                {
+                    var targetFileName = Path.GetFileName(src);
+                    var match = Directory
+                        .EnumerateFiles(workDirectory, targetFileName, SearchOption.AllDirectories)
+                        .FirstOrDefault();
+
+                    if (!string.IsNullOrWhiteSpace(match))
+                    {
+                        var relativePath = Path.GetRelativePath(workDirectory, match).Replace('\\', '/');
+                        replacement = EpubPathHelper.GetRelativeArchivePath(xhtmlDirectory, EpubPathHelper.NormalizeArchivePath(relativePath));
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(replacement))
+                {
+                    image.Attribute("src")?.Remove();
+                    result.Diagnostics.Add(DiagnosticMessage.Warning(
+                        "BROKEN_IMAGE_SOURCE_REMOVED",
+                        $"Removed broken image source '{src}'.",
+                        xhtmlArchivePath));
+                    changed = true;
+                    continue;
+                }
+
+                if (!string.Equals(src, replacement, StringComparison.Ordinal))
+                {
+                    image.SetAttributeValue("src", replacement);
+                    result.Diagnostics.Add(DiagnosticMessage.Info(
+                        "BROKEN_IMAGE_SOURCE_REPAIRED",
+                        $"Repaired broken image source '{src}' to '{replacement}'.",
+                        xhtmlArchivePath));
+                    changed = true;
+                }
             }
 
             return changed;
@@ -1089,6 +1218,77 @@ namespace ShelfForge.Epub.Repair
                 .ToList();
         }
 
+        private static HashSet<string> ReadSpineXhtmlItems(XDocument opfDocument, string opfPath)
+        {
+            var opfDirectory = EpubPathHelper.GetArchiveDirectory(opfPath);
+            var manifestById = opfDocument
+                .Descendants()
+                .Where(x => x.Name.LocalName == "item")
+                .Select(item => new ManifestItemInfo(
+                    Id: item.Attribute("id")?.Value?.Trim() ?? string.Empty,
+                    Href: item.Attribute("href")?.Value?.Trim() ?? string.Empty,
+                    MediaType: item.Attribute("media-type")?.Value?.Trim() ?? string.Empty,
+                    Properties: item.Attribute("properties")?.Value?.Trim() ?? string.Empty))
+                .Where(x => !string.IsNullOrWhiteSpace(x.Id))
+                .ToDictionary(x => x.Id, x => x, StringComparer.Ordinal);
+
+            return opfDocument
+                .Descendants()
+                .Where(x => x.Name.LocalName == "itemref")
+                .Select(x => x.Attribute("idref")?.Value?.Trim())
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(idref => manifestById.TryGetValue(idref!, out var item)
+                    ? EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(opfDirectory, item.Href))
+                    : null)
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Where(IsXhtmlPath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static string? FindCoverImageArchivePath(XDocument opfDocument, string opfPath)
+        {
+            var opfDirectory = EpubPathHelper.GetArchiveDirectory(opfPath);
+            var manifestItems = opfDocument
+                .Descendants()
+                .Where(x => x.Name.LocalName == "item")
+                .Select(item => new ManifestItemInfo(
+                    Id: item.Attribute("id")?.Value?.Trim() ?? string.Empty,
+                    Href: item.Attribute("href")?.Value?.Trim() ?? string.Empty,
+                    MediaType: item.Attribute("media-type")?.Value?.Trim() ?? string.Empty,
+                    Properties: item.Attribute("properties")?.Value?.Trim() ?? string.Empty))
+                .ToList();
+
+            var coverByProperty = manifestItems.FirstOrDefault(item =>
+                item.Properties.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Any(x => string.Equals(x, "cover-image", StringComparison.OrdinalIgnoreCase)));
+
+            if (!string.IsNullOrWhiteSpace(coverByProperty?.Href))
+                return EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(opfDirectory, coverByProperty.Href));
+
+            var coverId = opfDocument
+                .Descendants()
+                .Where(x => x.Name.LocalName == "meta")
+                .FirstOrDefault(meta => string.Equals(meta.Attribute("name")?.Value, "cover", StringComparison.OrdinalIgnoreCase))
+                ?.Attribute("content")
+                ?.Value
+                ?.Trim();
+
+            if (!string.IsNullOrWhiteSpace(coverId))
+            {
+                var coverItem = manifestItems.FirstOrDefault(item => string.Equals(item.Id, coverId, StringComparison.Ordinal));
+                if (!string.IsNullOrWhiteSpace(coverItem?.Href))
+                    return EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(opfDirectory, coverItem.Href));
+            }
+
+            var fallbackCover = manifestItems.FirstOrDefault(item =>
+                item.MediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                && (item.Href.Contains("cover", StringComparison.OrdinalIgnoreCase) || item.Id.Contains("cover", StringComparison.OrdinalIgnoreCase)));
+
+            return string.IsNullOrWhiteSpace(fallbackCover?.Href)
+                ? null
+                : EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(opfDirectory, fallbackCover.Href));
+        }
+
         private static bool IsEpub2(EpubXhtmlRepairResult result)
         {
             return result.EpubVersion?.StartsWith("2", StringComparison.OrdinalIgnoreCase) == true;
@@ -1097,6 +1297,12 @@ namespace ShelfForge.Epub.Repair
         private static bool IsEpub3(EpubXhtmlRepairResult result)
         {
             return result.EpubVersion?.StartsWith("3", StringComparison.OrdinalIgnoreCase) == true;
+        }
+
+        private static bool IsXhtmlPath(string archivePath)
+        {
+            return archivePath.EndsWith(".xhtml", StringComparison.OrdinalIgnoreCase)
+                   || archivePath.EndsWith(".html", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsEpubNamespace(string namespaceName)
@@ -1272,6 +1478,8 @@ namespace ShelfForge.Epub.Repair
             await using var stream = File.Create(path);
             await document.SaveAsync(stream, SaveOptions.None, ct);
         }
+
+        private sealed record ManifestItemInfo(string Id, string Href, string MediaType, string Properties);
 
         private static string CreateTemporaryWorkDirectory()
         {

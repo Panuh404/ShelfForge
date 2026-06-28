@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ShelfForge.Core\ShelfForge.Core.csproj" />
     <ProjectReference Include="..\ShelfForge.Epub\ShelfForge.Epub.csproj" />
+    <ProjectReference Include="..\ShelfForge.Pipeline\ShelfForge.Pipeline.csproj" />
     <ProjectReference Include="..\ShelfForge.Validation\ShelfForge.Validation.csproj" />
   </ItemGroup>
 

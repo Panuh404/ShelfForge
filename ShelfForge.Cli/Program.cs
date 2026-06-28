@@ -8,6 +8,7 @@ using ShelfForge.Epub.Repair;
 using ShelfForge.Validation.EpubCheck;
 using Spectre.Console;
 using System.Text.Json;
+using ShelfForge.Pipeline.Cleaning;
 
 if (args.Length == 0)
 {
@@ -347,320 +348,68 @@ static async Task<int> CleanCommandAsync(string[] args)
     return result.Successful ? 0 : 2;
 }
 
-static async Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, string outputPath, string[] args)
+static Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, string outputPath, string[] args)
 {
-    var result = new CleanPipelineResult
+    var options = CreateCleanPipelineOptions(
+        inputPath,
+        outputPath,
+        args);
+
+    return new EpubCleanPipeline().CleanAsync(options);
+    
+}
+
+static CleanPipelineOptions CreateCleanPipelineOptions(
+    string inputPath,
+    string outputPath,
+    string[] args)
+{
+    return new CleanPipelineOptions
     {
         InputPath = inputPath,
-        OutputPath = outputPath
+        OutputPath = outputPath,
+
+        NormalizeCover = !HasFlag(args, "--skip-cover"),
+        NormalizeCss = !HasFlag(args, "--skip-css"),
+        RepairXhtml = !HasFlag(args, "--skip-repair"),
+        NormalizeNavigation = !HasFlag(args, "--skip-navigation"),
+        ValidateOutput = !HasFlag(args, "--no-validate"),
+
+        EpubCheckPath = GetStringOption(args, "--epubcheck", "epubcheck"),
+        JavaPath = GetStringOption(args, "--java", "java"),
+        FailOnWarnings = HasFlag(args, "--fail-on-warnings"),
+
+        CoverWidth = GetIntOption(args, "--width", 1600),
+        CoverHeight = GetIntOption(args, "--height", 2560),
+        CoverJpegQuality = GetIntOption(args, "--quality", 90),
+
+        CssHref = GetStringOption(args, "--css-href", "Styles/shelfforge.css"),
+        InjectCssBefore = HasFlag(args, "--inject-css-before"),
+
+        AddMissingImageAlt = !HasFlag(args, "--no-alt"),
+        RepairBlockquoteInlineContent = !HasFlag(args, "--no-blockquote"),
+        RepairEmptyNavigationAnchors = !HasFlag(args, "--no-nav-anchors"),
+        RepairDuplicateIds = !HasFlag(args, "--no-duplicate-ids"),
+        RemoveEpubTypeFromEpub2Xhtml = !HasFlag(args, "--keep-epub-type"),
+        RepairOpfSvgManifestProperties = !HasFlag(args, "--no-svg-property"),
+        RemoveInvalidOpfRoleRefinements = !HasFlag(args, "--keep-invalid-role-refines"),
+        RemoveOrphanedOpfMetaRefinements = !HasFlag(args, "--keep-orphaned-refines"),
+        RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
+        ReplaceUnsupportedEpub2Elements = !HasFlag(args, "--keep-epub2-elements"),
+        RemoveUnsupportedEpub2Attributes = !HasFlag(args, "--keep-epub2-attributes"),
+        RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
+        RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
+        RepairInvalidXmlIds = !HasFlag(args, "--keep-invalid-ids"),
+        RepairOpfFragmentReferences = !HasFlag(args, "--keep-opf-fragments"),
+        RepairXhtmlFragmentReferences = !HasFlag(args, "--keep-xhtml-fragments"),
+        DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty),
+
+        NormalizeNavigationLabels = !HasFlag(args, "--keep-labels"),
+        NormalizeNavigationPlayOrder = !HasFlag(args, "--keep-play-order"),
+        EnsureNavigationPointIds = !HasFlag(args, "--keep-ids"),
+        RemoveDuplicateNavigationTargets = HasFlag(args, "--remove-duplicates"),
+        RemoveMissingNavigationTargets = HasFlag(args, "--remove-missing-targets")
     };
-
-    if (string.IsNullOrWhiteSpace(inputPath))
-    {
-        result.ErrorMessage = "Input path is empty.";
-        result.Steps.Add(CleanPipelineStepResult.Failed(
-            "input",
-            inputPath,
-            outputPath,
-            "Input path is empty."));
-
-        return result;
-    }
-
-    if (string.IsNullOrWhiteSpace(outputPath))
-    {
-        result.ErrorMessage = "Output path is empty.";
-        result.Steps.Add(CleanPipelineStepResult.Failed(
-            "output",
-            inputPath,
-            outputPath,
-            "Output path is empty."));
-
-        return result;
-    }
-
-    if (!File.Exists(inputPath))
-    {
-        result.ErrorMessage = "Input EPUB file does not exist.";
-        result.Steps.Add(CleanPipelineStepResult.Failed(
-            "input",
-            inputPath,
-            outputPath,
-            "Input EPUB file does not exist."));
-
-        return result;
-    }
-
-    if (Path.GetFullPath(inputPath)
-        .Equals(Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase))
-    {
-        result.ErrorMessage = "Input and output paths must be different.";
-        result.Steps.Add(CleanPipelineStepResult.Failed(
-            "safety",
-            inputPath,
-            outputPath,
-            "Input and output paths must be different. ShelfForge does not modify EPUBs in place."));
-
-        return result;
-    }
-
-    var outputDirectory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-
-    if (!string.IsNullOrWhiteSpace(outputDirectory)) Directory.CreateDirectory(outputDirectory);
-
-    var validateOutput = !HasFlag(args, "--no-validate");
-    var epubCheckPath = GetStringOption(args, "--epubcheck", "epubcheck");
-    var javaPath = GetStringOption(args, "--java", "java");
-    var tempDirectory = Path.Combine(Path.GetTempPath(), "ShelfForge", "Clean", Guid.NewGuid().ToString("N"));
-
-    Directory.CreateDirectory(tempDirectory);
-
-    try
-    {
-        var currentPath = inputPath;
-
-        if (!HasFlag(args, "--skip-cover"))
-        {
-            var nextPath = Path.Combine(tempDirectory, "001-cover.epub");
-
-            var coverResult = await new EpubCoverNormalizer()
-                .NormalizeAsync(
-                    currentPath,
-                    nextPath,
-                    new EpubCoverNormalizationOptions
-                    {
-                        TargetWidth = GetIntOption(args, "--width", 1600),
-                        TargetHeight = GetIntOption(args, "--height", 2560),
-                        JpegQuality = GetIntOption(args, "--quality", 90)
-                    });
-
-            result.Steps.Add(new CleanPipelineStepResult
-            {
-                Name = "normalize-cover",
-                InputPath = currentPath,
-                OutputPath = nextPath,
-                Completed = coverResult.Completed,
-                Successful = coverResult.IsSuccessful,
-                Details = coverResult.CoverArchivePath,
-                ErrorMessage = coverResult.ErrorMessage
-            });
-
-            if (!coverResult.IsSuccessful)
-            {
-                result.ErrorMessage = "Cover normalization failed.";
-                return result;
-            }
-
-            currentPath = nextPath;
-        }
-
-        if (!HasFlag(args, "--skip-css"))
-        {
-            var nextPath = Path.Combine(tempDirectory, "002-css.epub");
-
-            var cssResult = await new EpubCssNormalizer()
-                .NormalizeAsync(
-                    currentPath,
-                    nextPath,
-                    new EpubCssNormalizationOptions
-                    {
-                        StylesheetHref = GetStringOption(args, "--css-href", "Styles/shelfforge.css"),
-                        PreserveExistingStylesheets = true,
-                        InjectAfterExistingStylesheets = !HasFlag(args, "--inject-css-before")
-                    });
-
-            result.Steps.Add(new CleanPipelineStepResult
-            {
-                Name = "normalize-css",
-                InputPath = currentPath,
-                OutputPath = nextPath,
-                Completed = cssResult.Completed,
-                Successful = cssResult.IsSuccessful,
-                Details = cssResult.StylesheetArchivePath,
-                ErrorMessage = cssResult.ErrorMessage
-            });
-
-            if (!cssResult.IsSuccessful)
-            {
-                result.ErrorMessage = "CSS normalization failed.";
-                return result;
-            }
-
-            currentPath = nextPath;
-        }
-
-        if (!HasFlag(args, "--skip-repair"))
-        {
-            var nextPath = Path.Combine(tempDirectory, "003-repaired.epub");
-
-            var repairResult = await new EpubXhtmlRepairer()
-                .RepairAsync(
-                    currentPath,
-                    nextPath,
-                    new EpubXhtmlRepairOptions
-                    {
-                        AddMissingImageAlt = !HasFlag(args, "--no-alt"),
-                        RepairBlockquoteInlineContent = !HasFlag(args, "--no-blockquote"),
-                        RepairEmptyNavigationAnchors = !HasFlag(args, "--no-nav-anchors"),
-                        RepairDuplicateIds = !HasFlag(args, "--no-duplicate-ids"),
-                        RemoveEpubTypeFromEpub2Xhtml = !HasFlag(args, "--keep-epub-type"),
-                        RepairOpfSvgManifestProperties = !HasFlag(args, "--no-svg-property"),
-                        RemoveInvalidOpfRoleRefinements = !HasFlag(args, "--keep-invalid-role-refines"),
-                        RemoveOrphanedOpfMetaRefinements = !HasFlag(args, "--keep-orphaned-refines"),
-                        RemoveUnsupportedOpfPageProgressionDirection = !HasFlag(args, "--keep-page-progression"),
-                        ReplaceUnsupportedEpub2Elements = !HasFlag(args, "--keep-epub2-elements"),
-                        RemoveUnsupportedEpub2Attributes = !HasFlag(args, "--keep-epub2-attributes"),
-                        RemoveBrokenStylesheetLinks = !HasFlag(args, "--keep-broken-stylesheets"),
-                        RepairInvalidHrefAttributes = !HasFlag(args, "--keep-invalid-hrefs"),
-                        RepairInvalidXmlIds = !HasFlag(args, "--keep-invalid-ids"),
-                        RepairOpfFragmentReferences = !HasFlag(args, "--keep-opf-fragments"),
-                        RepairXhtmlFragmentReferences = !HasFlag(args, "--keep-xhtml-fragments"),
-                        DefaultImageAltText = GetStringOption(args, "--default-alt", string.Empty)
-                    });
-
-            result.Steps.Add(new CleanPipelineStepResult
-            {
-                Name = "repair-xhtml",
-                InputPath = currentPath,
-                OutputPath = nextPath,
-                Completed = repairResult.Completed,
-                Successful = repairResult.IsSuccessful,
-                Details = $"alt={repairResult.MissingAltFixedCount}, " +
-                          $"blockquotes={repairResult.BlockquoteFixedCount}, " +
-                          $"navAnchors={repairResult.EmptyNavigationAnchorFixedCount}, " +
-                          $"duplicateIds={repairResult.DuplicateIdFixedCount}, " +
-                          $"invalidIds={repairResult.InvalidXmlIdFixedCount}, " +
-                          $"opfFragments={repairResult.OpfFragmentReferenceFixedCount}, " +
-                          $"xhtmlFragments={repairResult.XhtmlFragmentReferenceFixedCount}, " +
-                          $"epubTypeRemoved={repairResult.EpubTypeAttributeRemovedCount}, " +
-                          $"svgProps={repairResult.OpfSvgPropertyFixedCount}, " +
-                          $"roleRefinesRemoved={repairResult.InvalidOpfRoleRefinementRemovedCount}, " +
-                          $"orphanRefinesRemoved={repairResult.OrphanedOpfMetaRefinementRemovedCount}, " +
-                          $"epub2Elements={repairResult.UnsupportedEpub2ElementReplacedCount}, " +
-                          $"epub2Attrs={repairResult.UnsupportedEpub2AttributeRemovedCount}, " +
-                          $"brokenCss={repairResult.BrokenStylesheetLinkRemovedCount}, " +
-                          $"hrefsFixed={repairResult.InvalidHrefFixedCount}",
-                ErrorMessage = repairResult.ErrorMessage
-            });
-
-            if (!repairResult.IsSuccessful)
-            {
-                result.ErrorMessage = "XHTML repair failed.";
-                return result;
-            }
-
-            currentPath = nextPath;
-        }
-
-        if (!HasFlag(args, "--skip-navigation"))
-        {
-            var nextPath = Path.Combine(tempDirectory, "004-navigation.epub");
-
-            var navigationResult = await new EpubNavigationNormalizer()
-                .NormalizeAsync(
-                    currentPath,
-                    nextPath,
-                    new EpubNavigationNormalizationOptions
-                    {
-                        NormalizeLabels = !HasFlag(args, "--keep-labels"),
-                        NormalizePlayOrder = !HasFlag(args, "--keep-play-order"),
-                        EnsureNavPointIds = !HasFlag(args, "--keep-ids"),
-                        RemoveDuplicateTargets = HasFlag(args, "--remove-duplicates"),
-                        RemoveMissingTargets = HasFlag(args, "--remove-missing-targets")
-                    });
-
-            result.Steps.Add(new CleanPipelineStepResult
-            {
-                Name = "normalize-navigation",
-                InputPath = currentPath,
-                OutputPath = nextPath,
-                Completed = navigationResult.Completed,
-                Successful = navigationResult.IsSuccessful,
-                Details = $"navPoints={navigationResult.NavPointCount}, updated={navigationResult.NcxUpdated}",
-                ErrorMessage = navigationResult.ErrorMessage
-            });
-
-            if (!navigationResult.IsSuccessful)
-            {
-                result.ErrorMessage = "Navigation normalization failed.";
-                return result;
-            }
-
-            currentPath = nextPath;
-        }
-
-        File.Copy(currentPath, outputPath, overwrite: true);
-        result.OutputWritten = true;
-
-        if (validateOutput)
-        {
-            var validationResult = await new EpubCheckRunner()
-                .ValidateAsync(
-                    outputPath,
-                    new EpubCheckOptions
-                    {
-                        EpubCheckPath = epubCheckPath,
-                        JavaPath = javaPath,
-                        FailOnWarnings = HasFlag(args, "--fail-on-warnings")
-                    });
-
-            result.ValidationCompleted = validationResult.Completed;
-            result.ValidationValid = validationResult.IsValid;
-            result.ValidationErrorCount = validationResult.ErrorCount;
-            result.ValidationWarningCount = validationResult.WarningCount;
-            result.ValidationMessages.AddRange(validationResult.Messages.Select(ToCleanValidationMessage));
-
-            result.Steps.Add(new CleanPipelineStepResult
-            {
-                Name = "validate",
-                InputPath = outputPath,
-                OutputPath = outputPath,
-                Completed = validationResult.Completed,
-                Successful = validationResult.IsValid,
-                Details = $"errors={validationResult.ErrorCount}, warnings={validationResult.WarningCount}",
-                ErrorMessage = validationResult.ErrorMessage
-            });
-
-            if (!validationResult.IsValid)
-            {
-                result.ErrorMessage = "Output validation failed.";
-                return result;
-            }
-        }
-        else
-        {
-            result.Steps.Add(new CleanPipelineStepResult
-            {
-                Name = "validate",
-                InputPath = outputPath,
-                OutputPath = outputPath,
-                Completed = false,
-                Successful = true,
-                Details = "Skipped by --no-validate"
-            });
-        }
-
-        result.Completed = true;
-        result.Successful = result.Steps.All(x => x.Successful);
-
-        return result;
-    }
-    catch (Exception ex)
-    {
-        result.ErrorMessage = ex.Message;
-
-        result.Steps.Add(CleanPipelineStepResult.Failed(
-            "clean",
-            inputPath,
-            outputPath,
-            ex.Message));
-
-        return result;
-    }
-    finally
-    {
-        TryDeleteDirectory(tempDirectory);
-    }
 }
 
 static async Task<int> CleanBatchCommandAsync(string[] args)
@@ -2173,72 +1922,9 @@ static string Escape(string? value)
     return Markup.Escape(value);
 }
 
-static void TryDeleteDirectory(string directory)
-{
-    try
-    {
-        if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
-    }
-    catch
-    {
-        // Temporary cleanup failure should not fail the CLI command.
-    }
-}
-
-static CleanPipelineValidationMessage ToCleanValidationMessage(EpubCheckMessage message)
-{
-    return new CleanPipelineValidationMessage
-    {
-        Severity = message.Severity.ToString(),
-        Code = message.Code,
-        Message = message.Message,
-        Location = message.DisplayLocation
-    };
-}
-
 #endregion
 
 #region Clean Result
-
-sealed class CleanPipelineResult
-{
-    public required string InputPath { get; init; }
-    public required string OutputPath { get; init; }
-    public bool Completed { get; set; }
-    public bool Successful { get; set; }
-    public bool OutputWritten { get; set; }
-    public bool ValidationCompleted { get; set; }
-    public bool ValidationValid { get; set; }
-    public int ValidationErrorCount { get; set; }
-    public int ValidationWarningCount { get; set; }
-    public string? ErrorMessage { get; set; }
-    public List<CleanPipelineStepResult> Steps { get; } = [];
-    public List<CleanPipelineValidationMessage> ValidationMessages { get; } = [];
-}
-
-sealed class CleanPipelineStepResult
-{
-    public required string Name { get; init; }
-    public required string InputPath { get; init; }
-    public required string OutputPath { get; init; }
-    public bool Completed { get; init; }
-    public bool Successful { get; init; }
-    public string? Details { get; init; }
-    public string? ErrorMessage { get; init; }
-
-    public static CleanPipelineStepResult Failed(string name, string inputPath, string outputPath, string errorMessage)
-    {
-        return new CleanPipelineStepResult
-        {
-            Name = name,
-            InputPath = inputPath,
-            OutputPath = outputPath,
-            Completed = false,
-            Successful = false,
-            ErrorMessage = errorMessage
-        };
-    }
-}
 
 sealed class CleanBatchResult
 {
@@ -2268,14 +1954,6 @@ sealed class CleanBatchItemResult
     public int ValidationWarningCount { get; init; }
     public List<CleanPipelineStepResult> Steps { get; init; } = [];
     public List<CleanPipelineValidationMessage> ValidationMessages { get; init; } = [];
-}
-
-sealed class CleanPipelineValidationMessage
-{
-    public required string Severity { get; init; }
-    public string? Code { get; init; }
-    public string? Message { get; init; }
-    public string? Location { get; init; }
 }
 
 enum CleanBatchItemStatus

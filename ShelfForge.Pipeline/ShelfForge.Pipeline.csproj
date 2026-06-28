@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <ItemGroup>
+        <ProjectReference Include="..\ShelfForge.Core\ShelfForge.Core.csproj" />
+        <ProjectReference Include="..\ShelfForge.Epub\ShelfForge.Epub.csproj" />
+        <ProjectReference Include="..\ShelfForge.Validation\ShelfForge.Validation.csproj" />
+    </ItemGroup>
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+</Project>

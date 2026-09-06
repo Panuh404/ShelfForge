@@ -14,7 +14,8 @@ namespace ShelfForge.Validation.EpubCheck
             var result = new EpubCheckResult
             {
                 FilePath = epubPath,
-                ToolPath = options.EpubCheckPath
+                ToolPath = options.EpubCheckPath,
+                FailOnWarnings = options.FailOnWarnings
             };
             var jsonReportPath = Path.Combine(Path.GetTempPath(), "ShelfForge", "epubcheck", $"{Guid.NewGuid():N}.json"); 
             

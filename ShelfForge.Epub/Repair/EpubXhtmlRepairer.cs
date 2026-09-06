@@ -1271,6 +1271,7 @@ namespace ShelfForge.Epub.Repair
         private static HashSet<string> ReadSpineXhtmlItems(XDocument opfDocument, string opfPath)
         {
             var opfDirectory = EpubPathHelper.GetArchiveDirectory(opfPath);
+
             var manifestById = opfDocument
                 .Descendants()
                 .Where(x => x.Name.LocalName == "item")
@@ -1286,15 +1287,17 @@ namespace ShelfForge.Epub.Repair
                 .Descendants()
                 .Where(x => x.Name.LocalName == "itemref")
                 .Select(x => x.Attribute("idref")?.Value?.Trim())
+                .OfType<string>()
                 .Where(x => !string.IsNullOrWhiteSpace(x))
-                .Select(idref => manifestById.TryGetValue(idref!, out var item)
+                .Select(idref => manifestById.TryGetValue(idref, out var item)
                     ? EpubPathHelper.NormalizeArchivePath(EpubPathHelper.CombineArchivePath(opfDirectory, item.Href))
                     : null)
+                .OfType<string>()
                 .Where(x => !string.IsNullOrWhiteSpace(x))
                 .Where(IsXhtmlPath)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
-
+        
         private static string? FindCoverImageArchivePath(XDocument opfDocument, string opfPath)
         {
             var opfDirectory = EpubPathHelper.GetArchiveDirectory(opfPath);

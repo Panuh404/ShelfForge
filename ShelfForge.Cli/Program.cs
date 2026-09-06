@@ -350,19 +350,11 @@ static async Task<int> CleanCommandAsync(string[] args)
 
 static Task<CleanPipelineResult> RunCleanPipelineAsync(string inputPath, string outputPath, string[] args)
 {
-    var options = CreateCleanPipelineOptions(
-        inputPath,
-        outputPath,
-        args);
-
+    var options = CreateCleanPipelineOptions(inputPath, outputPath, args);
     return new EpubCleanPipeline().CleanAsync(options);
-    
 }
 
-static CleanPipelineOptions CreateCleanPipelineOptions(
-    string inputPath,
-    string outputPath,
-    string[] args)
+static CleanPipelineOptions CreateCleanPipelineOptions(string inputPath, string outputPath, string[] args)
 {
     return new CleanPipelineOptions
     {
@@ -651,7 +643,7 @@ static async Task<int> ValidateCommandAsync(string[] args)
 
         PrintSingleValidationResult(result);
 
-        return result.HasErrors ? 2 : 0;
+        return result.IsValid ? 0 : 2;
     }
 
     if (Directory.Exists(path))
@@ -700,7 +692,7 @@ static async Task<int> ValidateDirectoryAsync(string directoryPath, EpubCheckOpt
 
     PrintValidationDirectorySummary(results);
 
-    return results.Any(x => x.HasErrors) ? 2 : 0;
+    return results.Any(x => !x.IsValid) ? 2 : 0;
 }
 
 static async Task<int> NormalizeCoverCommandAsync(string[] args)
@@ -1589,9 +1581,11 @@ static void PrintValidationDirectorySummary(List<EpubCheckResult> results)
     {
         var status = result.HasErrors
             ? "[red]ERROR[/]"
-            : result.HasWarnings
-                ? "[yellow]WARN[/]"
-                : "[green]OK[/]";
+            : !result.IsValid
+                ? "[yellow]FAIL[/]"
+                : result.HasWarnings
+                    ? "[yellow]WARN[/]"
+                    : "[green]OK[/]";
 
         table.AddRow(
             status,

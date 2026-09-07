@@ -233,7 +233,7 @@ public sealed class EpubCleanPipeline
                     OutputPath = nextPath,
                     Completed = navigationResult.Completed,
                     Successful = navigationResult.IsSuccessful,
-                    Details = $"navPoints={navigationResult.NavPointCount}, updated={navigationResult.NcxUpdated}",
+                    Details = $"entries={navigationResult.NavigationEntryCount}, updated={navigationResult.NavigationUpdated}",
                     ErrorMessage = navigationResult.ErrorMessage
                 });
 

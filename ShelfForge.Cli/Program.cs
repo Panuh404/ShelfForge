@@ -544,7 +544,7 @@ static async Task<int> NormalizeNavigationCommandAsync(string[] args)
     var result = await normalizer.NormalizeAsync(inputPath, outputPath, options);
 
     PrintNavigationNormalizationResult(result);
-    return result.HasErrors ? 2 : 0;
+    return result.IsSuccessful ? 0 : 2;
 }
 
 static async Task<int> NormalizeCssCommandAsync(string[] args)
@@ -1461,9 +1461,13 @@ static void PrintNavigationNormalizationResult(EpubNavigationNormalizationResult
     table.AddRow("Successful", result.IsSuccessful ? "[green]Yes[/]" : "[yellow]No[/]");
     table.AddRow("OPF Path", Escape(result.OpfPath));
     table.AddRow("EPUB Version", Escape(result.EpubVersion));
+    table.AddRow("Nav Document", Escape(result.NavDocumentPath));
     table.AddRow("toc.ncx", Escape(result.NcxPath));
+    table.AddRow("Nav Document Updated", result.NavDocumentUpdated ? "[green]Yes[/]" : "[grey]No[/]");
     table.AddRow("NCX Updated", result.NcxUpdated ? "[green]Yes[/]" : "[grey]No[/]");
+    table.AddRow("Nav Entries", result.NavDocumentEntryCount.ToString());
     table.AddRow("Nav Points", result.NavPointCount.ToString());
+    table.AddRow("Total Entries", result.NavigationEntryCount.ToString());
     table.AddRow("Labels Normalized", result.LabelsNormalizedCount.ToString());
     table.AddRow("PlayOrder Updated", result.PlayOrderUpdatedCount.ToString());
     table.AddRow("Missing IDs Fixed", result.MissingIdFixedCount.ToString());

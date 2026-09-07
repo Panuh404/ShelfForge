@@ -10,8 +10,10 @@ namespace ShelfForge.Epub.Navigation
         private const string ContainerArchivePath = "META-INF/container.xml";
         private static readonly XNamespace ContainerNamespace = "urn:oasis:names:tc:opendocument:xmlns:container";
 
-        public async Task<EpubNavigationNormalizationResult> NormalizeAsync(string inputEpubPath, string outputEpubPath, 
-            EpubNavigationNormalizationOptions? options = null, CancellationToken ct = default)
+        public async Task<EpubNavigationNormalizationResult> NormalizeAsync(string inputEpubPath,
+                                                                            string outputEpubPath, 
+                                                                            EpubNavigationNormalizationOptions? options = null,
+                                                                            CancellationToken ct = default)
         {
             options ??= new EpubNavigationNormalizationOptions();
             var result = new EpubNavigationNormalizationResult
@@ -25,61 +27,99 @@ namespace ShelfForge.Epub.Navigation
             try
             {
                 ValidateInput(inputEpubPath, outputEpubPath, result);
-
                 if (result.HasErrors) return result;
-                
-                await EpubFileSystem.ExtractToDirectoryAsync(inputEpubPath, workDirectory, ct);
-                
-                var opfPath = await ReadOpfPathAsync(workDirectory, result, ct);
-                if (string.IsNullOrWhiteSpace(opfPath))return result;
 
+                await EpubFileSystem.ExtractToDirectoryAsync(inputEpubPath, workDirectory, ct);
+                var opfPath = await ReadOpfPathAsync(workDirectory, result, ct);
+                if (string.IsNullOrWhiteSpace(opfPath)) return result;
                 result.OpfPath = opfPath;
-                var opfPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, opfPath); 
+
+                var opfPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, opfPath);
                 var opfDocument = await LoadXmlAsync(opfPhysicalPath, ct);
 
                 result.EpubVersion = opfDocument.Root?.Attribute("version")?.Value?.Trim();
-                var ncxPath = FindNcxPath(opfDocument, opfPath);
 
-                if (string.IsNullOrWhiteSpace(ncxPath))
-                {
-                    result.Diagnostics.Add(DiagnosticMessage.Error(
-                        "NCX_NOT_FOUND",
-                        "No toc.ncx navigation document was found. This first normalizer version only supports EPUB 2 NCX normalization.",
-                        opfPath));
+                var manifestItems = ReadManifestItems(opfDocument, opfPath);
+                var navDocumentPath = FindNavDocumentPath(manifestItems);
+                var ncxPath = FindNcxPath(opfDocument, manifestItems);
 
-                    result.ErrorMessage = "NCX not found.";
-                    return result;
-                }
-
+                result.NavDocumentPath = navDocumentPath;
                 result.NcxPath = ncxPath;
-                var ncxPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, ncxPath);
 
-                if (!File.Exists(ncxPhysicalPath))
+                var useNavDocument = IsEpub3(result.EpubVersion) || (!IsEpub2(result.EpubVersion) && !string.IsNullOrWhiteSpace(navDocumentPath));
+                if (useNavDocument)
                 {
-                    result.Diagnostics.Add(DiagnosticMessage.Error(
-                        "NCX_FILE_NOT_FOUND",
-                        $"The NCX file '{ncxPath}' was declared but does not exist.",
-                        ncxPath));
+                    if (string.IsNullOrWhiteSpace(navDocumentPath))
+                    {
+                        result.Diagnostics.Add(DiagnosticMessage.Error(
+                            "NAV_DOCUMENT_NOT_FOUND",
+                            "No EPUB 3 navigation document was found.",
+                            opfPath));
+                        result.ErrorMessage = "Navigation document not found.";
+                        return result;
+                    }
 
-                    result.ErrorMessage = "NCX file not found.";
-                    return result;
+                    var navPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, navDocumentPath);
+                    if (!File.Exists(navPhysicalPath))
+                    {
+                        result.Diagnostics.Add(DiagnosticMessage.Error(
+                            "NAV_DOCUMENT_FILE_NOT_FOUND",
+                            $"The navigation document '{navDocumentPath}' was declared but does not exist.",
+                            navDocumentPath));
+                        result.ErrorMessage = "Navigation document file not found.";
+                        return result;
+                    }
+
+                    var navDocument = await LoadXmlAsync(navPhysicalPath, ct);
+                    NormalizeNavDocument(workDirectory, navDocument, navDocumentPath, options, result);
+
+                    if (result.HasErrors) return result;
+                    if (result.NavDocumentUpdated)
+                    {
+                        await SaveXmlAsync(navDocument, navPhysicalPath, ct);
+                    }
                 }
-
-                var ncxDocument = await LoadXmlAsync(ncxPhysicalPath, ct); 
-                NormalizeNcx(workDirectory, ncxDocument, ncxPath, options, result);
-
-                if (result.NcxUpdated)
+                else
                 {
-                    await SaveXmlAsync(ncxDocument, ncxPhysicalPath, ct);
+                    if (string.IsNullOrWhiteSpace(ncxPath))
+                    {
+                        result.Diagnostics.Add(DiagnosticMessage.Error(
+                            "NCX_NOT_FOUND",
+                            "No EPUB 2 NCX navigation document was found.",
+                            opfPath));
+                        result.ErrorMessage = "NCX not found.";
+                        return result;
+                    }
+
+                    var ncxPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, ncxPath);
+                    if (!File.Exists(ncxPhysicalPath))
+                    {
+                        result.Diagnostics.Add(DiagnosticMessage.Error(
+                            "NCX_FILE_NOT_FOUND",
+                            $"The NCX file '{ncxPath}' was declared but does not exist.",
+                            ncxPath));
+                        result.ErrorMessage = "NCX file not found.";
+                        return result;
+                    }
+
+                    var ncxDocument = await LoadXmlAsync(ncxPhysicalPath, ct);
+                    NormalizeNcx(workDirectory, ncxDocument, ncxPath, options, result);
+
+                    if (result.HasErrors) return result;
+                    if (result.NcxUpdated)
+                    {
+                        await SaveXmlAsync(ncxDocument, ncxPhysicalPath, ct);
+                    }
                 }
 
                 EpubArchiveWriter.RebuildFromDirectory(workDirectory, outputEpubPath, opfPath);
 
                 result.Completed = true;
+                var normalizedPath = useNavDocument ? result.NavDocumentPath : result.NcxPath;
                 result.Diagnostics.Add(DiagnosticMessage.Info(
                     "NAVIGATION_NORMALIZED",
-                    $"Normalized NCX navigation with {result.NavPointCount} navPoint element(s).",
-                    ncxPath));
+                    $"Normalized navigation with {result.NavigationEntryCount} entry/entries.",
+                    normalizedPath));
 
                 return result;
             }
@@ -89,7 +129,6 @@ namespace ShelfForge.Epub.Navigation
                     "NAVIGATION_NORMALIZATION_CANCELLED",
                     "Navigation normalization was cancelled.",
                     inputEpubPath));
-
                 result.ErrorMessage = "Navigation normalization cancelled.";
                 return result;
             }
@@ -99,7 +138,6 @@ namespace ShelfForge.Epub.Navigation
                     "NAVIGATION_NORMALIZATION_FAILED",
                     ex.Message,
                     inputEpubPath));
-
                 result.ErrorMessage = ex.Message;
                 return result;
             }
@@ -208,19 +246,42 @@ namespace ShelfForge.Epub.Navigation
             return EpubPathHelper.NormalizeArchivePath(fullPath);
         }
 
-        private static string? FindNcxPath(XDocument opfDocument, string opfPath)
+        private static List<ManifestItemInfo> ReadManifestItems(XDocument opfDocument, string opfPath)
         {
             var opfDirectory = EpubPathHelper.GetArchiveDirectory(opfPath);
 
-            var manifestItems = opfDocument
+            return opfDocument
                 .Descendants()
                 .Where(x => x.Name.LocalName == "item")
-                .Select(item => new ManifestItemInfo(
-                    Id: item.Attribute("id")?.Value?.Trim() ?? string.Empty,
-                    Href: item.Attribute("href")?.Value?.Trim() ?? string.Empty,
-                    MediaType: item.Attribute("media-type")?.Value?.Trim() ?? string.Empty))
-                .ToList();
+                .Select(item =>
+                {
+                    var id = item.Attribute("id")?.Value?.Trim() ?? string.Empty;
+                    var href = item.Attribute("href")?.Value?.Trim() ?? string.Empty;
+                    var mediaType = item.Attribute("media-type")?.Value?.Trim() ?? string.Empty;
+                    var properties = item.Attribute("properties")?.Value?.Trim() ?? string.Empty;
 
+                    return new ManifestItemInfo(
+                        Id: id,
+                        Href: href,
+                        MediaType: mediaType,
+                        Properties: properties,
+                        ArchivePath: EpubPathHelper.CombineArchivePath(opfDirectory, href));
+                })
+                .ToList();
+        }
+
+        private static string? FindNavDocumentPath(List<ManifestItemInfo> manifestItems)
+        {
+            var navItem = manifestItems.FirstOrDefault(x =>
+                HasProperty(x, "nav")
+                || x.Href.EndsWith("nav.xhtml", StringComparison.OrdinalIgnoreCase)
+                || x.Href.EndsWith("nav.html", StringComparison.OrdinalIgnoreCase));
+
+            return navItem?.ArchivePath;
+        }
+
+        private static string? FindNcxPath(XDocument opfDocument, List<ManifestItemInfo> manifestItems)
+        {
             var spineTocId = opfDocument
                 .Descendants()
                 .FirstOrDefault(x => x.Name.LocalName == "spine")
@@ -235,16 +296,18 @@ namespace ShelfForge.Epub.Navigation
                 ncxItem = manifestItems.FirstOrDefault(x => string.Equals(x.Id, spineTocId, StringComparison.Ordinal));
             }
 
-            ncxItem ??= manifestItems.FirstOrDefault(x => 
+            ncxItem ??= manifestItems.FirstOrDefault(x =>
                 string.Equals(x.MediaType, "application/x-dtbncx+xml", StringComparison.OrdinalIgnoreCase)
                 || x.Href.EndsWith(".ncx", StringComparison.OrdinalIgnoreCase));
 
-            if (ncxItem is null || string.IsNullOrWhiteSpace(ncxItem.Href)) return null;
-            return EpubPathHelper.CombineArchivePath(opfDirectory, ncxItem.Href);
+            return ncxItem?.ArchivePath;
         }
 
-        private static void NormalizeNcx(string workDirectory, XDocument ncxDocument, string ncxPath, 
-            EpubNavigationNormalizationOptions options, EpubNavigationNormalizationResult result)
+        private static void NormalizeNcx(string workDirectory,
+                                         XDocument ncxDocument, 
+                                         string ncxPath, 
+                                         EpubNavigationNormalizationOptions options, 
+                                         EpubNavigationNormalizationResult result)
         {
             var navMap = ncxDocument
                 .Descendants()
@@ -285,9 +348,162 @@ namespace ShelfForge.Epub.Navigation
                     result.NcxUpdated = true;
             }
         }
+        
+        private static void NormalizeNavDocument(string workDirectory,
+                                                 XDocument navDocument,
+                                                 string navDocumentPath,
+                                                 EpubNavigationNormalizationOptions options,
+                                                 EpubNavigationNormalizationResult result)
+        {
+            var tocNav = navDocument
+                .Descendants()
+                .FirstOrDefault(IsTocNavElement);
 
-        private static void NormalizeTargetsAndLabels(string workDirectory, string ncxPath, EpubNavigationNormalizationOptions options,
-            EpubNavigationNormalizationResult result, List<XElement> navPoints)
+            if (tocNav is null)
+            {
+                result.Diagnostics.Add(DiagnosticMessage.Error(
+                    "NAV_TOC_MISSING",
+                    "The EPUB 3 navigation document does not contain a TOC nav element.",
+                    navDocumentPath));
+                result.ErrorMessage = "Navigation TOC missing.";
+                return;
+            }
+
+            var links = tocNav
+                .Descendants()
+                .Where(x => x.Name.LocalName == "a")
+                .ToList();
+
+            result.NavDocumentEntryCount = links.Count;
+            var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var link in links)
+            {
+                if (link.Document is null) continue;
+
+                var hrefAttribute = link.Attribute("href");
+                if (hrefAttribute is null || string.IsNullOrWhiteSpace(hrefAttribute.Value))
+                {
+                    result.MissingTargetCount++;
+                    if (options.RemoveMissingTargets)
+                    {
+                        RemoveNavDocumentTarget(link);
+                        result.MissingTargetsRemovedCount++;
+                        result.NavDocumentUpdated = true;
+                    }
+                    continue;
+                }
+
+                var originalHref = hrefAttribute.Value;
+                var normalizedHref = NormalizeHref(originalHref);
+
+                if (!string.Equals(originalHref, normalizedHref, StringComparison.Ordinal))
+                {
+                    hrefAttribute.Value = normalizedHref;
+                    result.ContentSrcNormalizedCount++;
+                    result.NavDocumentUpdated = true;
+                }
+
+                if (options.NormalizeLabels)
+                {
+                    NormalizeNavDocumentLabel(link, normalizedHref, result);
+                }
+
+                if (IsExternalHref(normalizedHref)) continue;
+
+                var repairedHref = RepairNavigationFragment(
+                    workDirectory,
+                    navDocumentPath,
+                    normalizedHref,
+                    result,
+                    "NAV_FRAGMENT_REPAIRED",
+                    "NAV_FRAGMENT_REMOVED",
+                    "navigation");
+
+                if (!string.Equals(repairedHref, normalizedHref, StringComparison.Ordinal))
+                {
+                    hrefAttribute.Value = repairedHref;
+                    result.FragmentReferencesFixedCount++;
+                    result.NavDocumentUpdated = true;
+                    normalizedHref = repairedHref;
+                }
+
+                var target = ResolveTarget(navDocumentPath, normalizedHref);
+                var targetPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, target.ArchivePath);
+
+                if (!File.Exists(targetPhysicalPath))
+                {
+                    result.MissingTargetCount++;
+                    if (options.RemoveMissingTargets)
+                    {
+                        RemoveNavDocumentTarget(link);
+                        result.MissingTargetsRemovedCount++;
+                        result.NavDocumentUpdated = true;
+                    }
+                    continue;
+                }
+
+                if (!seenTargets.Add(target.ArchivePathWithFragment))
+                {
+                    result.DuplicateTargetCount++;
+                    if (options.RemoveDuplicateTargets)
+                    {
+                        RemoveNavDocumentTarget(link);
+                        result.DuplicateTargetsRemovedCount++;
+                        result.NavDocumentUpdated = true;
+                    }
+                }
+            }
+        }
+        
+        private static void NormalizeNavDocumentLabel(XElement link, string href, EpubNavigationNormalizationResult result)
+        {
+            var originalLabel = link.Value;
+            var normalizedLabel = NormalizeLabel(originalLabel);
+
+            if (string.IsNullOrWhiteSpace(normalizedLabel)) normalizedLabel = BuildLabelFromHref(href);
+            if (string.Equals(originalLabel, normalizedLabel, StringComparison.Ordinal)) return;
+
+            // Do not flatten valid inline markup such as:
+            // <a><span>Chapter</span> One</a>
+            if (link.Elements().Any()) return;
+
+            link.Value = normalizedLabel;
+            result.LabelsNormalizedCount++;
+            result.NavDocumentUpdated = true;
+        }
+
+        private static void RemoveNavDocumentTarget(XElement link)
+        {
+            var listItem = link.Ancestors().FirstOrDefault(x => x.Name.LocalName == "li");
+            if (listItem is null)
+            {
+                link.Remove();
+                return;
+            }
+
+            var hasNestedList = listItem.Elements().Any(x => x.Name.LocalName == "ol" || x.Name.LocalName == "ul");
+            if (!hasNestedList)
+            {
+                listItem.Remove();
+                return;
+            }
+
+            var replacement = new XElement(link.Name.Namespace + "span");
+            foreach (var attribute in link.Attributes())
+            {
+                if (attribute.Name.LocalName == "href") continue;
+                replacement.Add(new XAttribute(attribute));
+            }
+
+            replacement.Add(link.Nodes());
+            link.ReplaceWith(replacement);
+        }
+        
+        private static void NormalizeTargetsAndLabels(string workDirectory, 
+                                                      string ncxPath, 
+                                                      EpubNavigationNormalizationOptions options,
+                                                      EpubNavigationNormalizationResult result, 
+                                                      List<XElement> navPoints)
         {
             var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -323,7 +539,15 @@ namespace ShelfForge.Epub.Navigation
                     result.NcxUpdated = true;
                 }
 
-                var fragmentFixedSrc = RepairNcxContentFragment(workDirectory, ncxPath, normalizedSrc, result);
+                var fragmentFixedSrc = RepairNavigationFragment(
+                    workDirectory,
+                    ncxPath,
+                     normalizedSrc,
+                    result,
+                    "NCX_FRAGMENT_REPAIRED",
+                    "NCX_FRAGMENT_REMOVED",
+                    "NCX");
+                
                 if (!string.Equals(fragmentFixedSrc, normalizedSrc, StringComparison.Ordinal))
                 {
                     srcAttribute.Value = fragmentFixedSrc;
@@ -524,78 +748,71 @@ namespace ShelfForge.Epub.Navigation
             return href.Trim().Replace('\\', '/');
         }
 
-        private static string RepairNcxContentFragment(string workDirectory, string ncxPath, string src, EpubNavigationNormalizationResult result)
+        private static string RepairNavigationFragment(string workDirectory,
+                                                       string sourceArchivePath,
+                                                       string href,
+                                                       EpubNavigationNormalizationResult result,
+                                                       string repairedDiagnosticCode,
+                                                       string removedDiagnosticCode,
+                                                       string sourceName)
         {
-            var fragmentIndex = src.IndexOf('#');
-            if (fragmentIndex < 0)
-                return src;
+            var fragmentIndex = href.IndexOf('#');
+            if (fragmentIndex < 0) return href;
 
-            var pathPart = src[..fragmentIndex];
-            var fragment = src[(fragmentIndex + 1)..];
+            var pathPart = href[..fragmentIndex];
+            var fragment = href[(fragmentIndex + 1)..];
 
-            if (string.IsNullOrWhiteSpace(fragment))
-                return pathPart;
+            if (string.IsNullOrWhiteSpace(fragment)) return pathPart;
+            if (IsExternalHref(pathPart)) return href;
 
-            if (IsExternalHref(pathPart))
-                return src;
-
-            var sourceDirectory = EpubPathHelper.GetArchiveDirectory(ncxPath);
+            var sourceDirectory = EpubPathHelper.GetArchiveDirectory(sourceArchivePath);
             var targetArchivePath = string.IsNullOrWhiteSpace(pathPart)
-                ? ncxPath
-                : EpubPathHelper.CombineArchivePath(sourceDirectory, pathPart);
+                    ? sourceArchivePath
+                    : EpubPathHelper.CombineArchivePath(sourceDirectory, pathPart);
 
             var targetPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, targetArchivePath);
-            if (!File.Exists(targetPhysicalPath))
-                return src;
+            if (!File.Exists(targetPhysicalPath)) return href;
 
             XDocument targetDocument;
-
             try
             {
                 targetDocument = XDocument.Load(targetPhysicalPath);
             }
             catch
             {
-                return src;
+                return href;
             }
 
             var existingIds = targetDocument.Root is null
                 ? []
                 : targetDocument.Root
                     .DescendantsAndSelf()
-                .Select(x => x.Attribute("id")?.Value)
-                .Where(x => !string.IsNullOrWhiteSpace(x))
-                .Select(x => x!)
-                .ToHashSet(StringComparer.Ordinal);
+                    .Select(x => x.Attribute("id")?.Value)
+                    .Where(x => !string.IsNullOrWhiteSpace(x))
+                    .Select(x => x!)
+                    .ToHashSet(StringComparer.Ordinal);
 
-            if (existingIds.Contains(fragment))
-                return src;
+            if (existingIds.Contains(fragment)) return href;
 
             var sanitizedFragment = BuildValidXmlFragmentId(fragment, existingIds);
-
             if (sanitizedFragment is not null)
             {
-                var repaired = string.IsNullOrWhiteSpace(pathPart)
-                    ? $"#{sanitizedFragment}"
-                    : $"{pathPart}#{sanitizedFragment}";
-
+                var repaired = string.IsNullOrWhiteSpace(pathPart) ? $"#{sanitizedFragment}" : $"{pathPart}#{sanitizedFragment}";
                 result.Diagnostics.Add(DiagnosticMessage.Info(
-                    "NCX_FRAGMENT_REPAIRED",
-                    $"Repaired NCX fragment reference '{fragment}' to '{sanitizedFragment}'.",
-                    ncxPath));
-
+                    repairedDiagnosticCode,
+                    $"Repaired {sourceName} fragment reference '{fragment}' to '{sanitizedFragment}'.",
+                    sourceArchivePath));
                 return repaired;
             }
 
-            var stripped = pathPart;
             result.Diagnostics.Add(DiagnosticMessage.Warning(
-                "NCX_FRAGMENT_REMOVED",
-                $"Removed missing NCX fragment '{fragment}'.",
-                ncxPath));
+                removedDiagnosticCode,
+                $"Removed missing {sourceName} fragment '{fragment}'.",
+                sourceArchivePath));
 
-            return stripped;
+            return pathPart;
         }
-
+        
         private static string? BuildValidXmlFragmentId(string originalFragment, HashSet<string> existingIds)
         {
             if (string.IsNullOrWhiteSpace(originalFragment))
@@ -692,7 +909,35 @@ namespace ShelfForge.Epub.Navigation
             }
         }
 
-        private sealed record ManifestItemInfo(string Id, string Href, string MediaType);
-        private sealed record ResolvedNavigationTarget(string ArchivePath, string ArchivePathWithFragment); 
+        private sealed record ManifestItemInfo(string Id, string Href, string MediaType, string Properties, string ArchivePath);
+        private sealed record ResolvedNavigationTarget(string ArchivePath, string ArchivePathWithFragment);
+        
+        #region Helpers
+        
+        private static bool IsTocNavElement(XElement element)
+        {
+            if (element.Name.LocalName != "nav") return false;
+
+            var typeAttribute = element
+                .Attributes()
+                .FirstOrDefault(x => x.Name.LocalName == "type");
+
+            var value = typeAttribute?.Value ?? string.Empty;
+            return value
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(x => string.Equals(x, "toc", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool HasProperty(ManifestItemInfo item, string propertyName)
+        {
+            return item.Properties
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(x => string.Equals(x, propertyName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool IsEpub2(string? version) => version?.StartsWith("2", StringComparison.OrdinalIgnoreCase) == true;
+        private static bool IsEpub3(string? version) => version?.StartsWith("3", StringComparison.OrdinalIgnoreCase) == true;
+        
+        #endregion
     }
 }

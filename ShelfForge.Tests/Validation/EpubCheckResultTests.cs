@@ -12,7 +12,7 @@ namespace ShelfForge.Tests.Validation
                 FilePath = "book.epub",
                 Completed = true
             };
-            
+
             Assert.True(result.IsValid);
         }
 
@@ -25,6 +25,7 @@ namespace ShelfForge.Tests.Validation
                 Completed = true,
                 FailOnWarnings = false
             };
+
             result.Messages.Add(new EpubCheckMessage
             {
                 Severity = "WARNING",
@@ -45,6 +46,7 @@ namespace ShelfForge.Tests.Validation
                 Completed = true,
                 FailOnWarnings = true
             };
+
             result.Messages.Add(new EpubCheckMessage
             {
                 Severity = "WARNING",
@@ -64,6 +66,7 @@ namespace ShelfForge.Tests.Validation
                 FilePath = "book.epub",
                 Completed = true
             };
+
             result.Messages.Add(new EpubCheckMessage
             {
                 Severity = "ERROR",

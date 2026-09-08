@@ -980,7 +980,7 @@ static void PrintContentAnalysisDirectorySummary(List<EpubContentAnalysisResult>
         .AddColumn("Status")
         .AddColumn("Risk")
         .AddColumn("Profile")
-        .AddColumn("Spine")
+        .AddColumn("Spine XHTML")
         .AddColumn("CSS")
         .AddColumn("Inline")
         .AddColumn("Calibre")
@@ -1264,7 +1264,7 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
         .AddColumn("EPUB")
         .AddColumn("Nav")
         .AddColumn("NCX")
-        .AddColumn("Spine")
+        .AddColumn("Spine XHTML")
         .AddColumn("Entries")
         .AddColumn("Coverage")
         .AddColumn("Missing")
@@ -1298,7 +1298,7 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
     AnsiConsole.MarkupLineInterpolated($"With nav.xhtml: [green]{results.Count(x => x.HasNavDocument)}[/]");
     AnsiConsole.MarkupLineInterpolated($"With toc.ncx: [green]{results.Count(x => x.HasNcx)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Missing targets: [yellow]{results.Sum(x => x.MissingTargetCount)}[/]");
-    AnsiConsole.MarkupLineInterpolated($"Spine docs missing from navigation: [yellow]{results.Sum(x => x.SpineItemsMissingFromNavigationCount)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Spine XHTML docs not directly referenced by navigation: [yellow]{results.Sum(x => x.SpineItemsMissingFromNavigationCount)}[/]");
 }
 
 static void PrintCleanPipelineResult(CleanPipelineResult result)

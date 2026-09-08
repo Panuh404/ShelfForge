@@ -24,21 +24,14 @@ namespace ShelfForge.Epub.Navigation
             {
                 if (string.IsNullOrWhiteSpace(epubPath))
                 {
-                    result.Diagnostics.Add(DiagnosticMessage.Error(
-                        "EPUB_PATH_EMPTY",
-                        "The EPUB path is empty."));
-
+                    result.Diagnostics.Add(DiagnosticMessage.Error("EPUB_PATH_EMPTY", "The EPUB path is empty."));
                     result.ErrorMessage = "EPUB path is empty.";
                     return result;
                 }
 
                 if (!File.Exists(epubPath))
                 {
-                    result.Diagnostics.Add(DiagnosticMessage.Error(
-                        "EPUB_FILE_NOT_FOUND",
-                        "The EPUB file does not exist.",
-                        epubPath));
-
+                    result.Diagnostics.Add(DiagnosticMessage.Error("EPUB_FILE_NOT_FOUND", "The EPUB file does not exist.", epubPath));
                     result.ErrorMessage = "EPUB file not found.";
                     return result;
                 }
@@ -57,7 +50,6 @@ namespace ShelfForge.Epub.Navigation
                         "OPF_FILE_NOT_FOUND",
                         $"The OPF package document '{opfPath}' was declared but does not exist.",
                         opfPath));
-
                     result.ErrorMessage = "OPF file not found.";
                     return result;
                 }
@@ -214,8 +206,7 @@ namespace ShelfForge.Epub.Navigation
 
             if (!string.IsNullOrWhiteSpace(spineTocId))
             {
-                ncxItem = manifestItems.FirstOrDefault(x =>
-                    string.Equals(x.Id, spineTocId, StringComparison.Ordinal));
+                ncxItem = manifestItems.FirstOrDefault(x => string.Equals(x.Id, spineTocId, StringComparison.Ordinal));
             }
 
             ncxItem ??= manifestItems.FirstOrDefault(x =>
@@ -450,14 +441,14 @@ namespace ShelfForge.Epub.Navigation
                 .Where(IsXhtmlSpineItem)
                 .ToList();
 
-            var spinePaths = spineContentItems
+            var allSpinePaths = result.SpineItems
                 .Select(x => x.ArchivePath)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             foreach (var entry in result.Entries)
             {
                 entry.TargetExists = archive.GetEntry(entry.TargetArchivePath) is not null;
-                entry.TargetInSpine = spinePaths.Contains(entry.TargetArchivePath);
+                entry.TargetInSpine = allSpinePaths.Contains(entry.TargetArchivePath);
             }
 
             result.MissingTargetCount = result.Entries.Count(x => !x.TargetExists);
@@ -502,7 +493,7 @@ namespace ShelfForge.Epub.Navigation
             {
                 result.Diagnostics.Add(DiagnosticMessage.Info(
                     "SPINE_ITEMS_MISSING_FROM_NAVIGATION",
-                    $"Detected {result.SpineItemsMissingFromNavigationCount} spine content document(s) not directly referenced by navigation.",
+                    $"Detected {result.SpineItemsMissingFromNavigationCount} spine XHTML content document(s) not directly referenced by navigation.",
                     result.OpfPath));
             }
 

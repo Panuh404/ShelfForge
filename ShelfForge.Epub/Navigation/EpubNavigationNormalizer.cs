@@ -47,6 +47,7 @@ namespace ShelfForge.Epub.Navigation
                 result.NcxPath = ncxPath;
 
                 var useNavDocument = IsEpub3(result.EpubVersion) || (!IsEpub2(result.EpubVersion) && !string.IsNullOrWhiteSpace(navDocumentPath));
+                var ncxFallbackProcessed = false;
                 if (useNavDocument)
                 {
                     if (string.IsNullOrWhiteSpace(navDocumentPath))
@@ -77,6 +78,29 @@ namespace ShelfForge.Epub.Navigation
                     if (result.NavDocumentUpdated)
                     {
                         await SaveXmlAsync(navDocument, navPhysicalPath, ct);
+                    }
+                    if (IsEpub3(result.EpubVersion) && !string.IsNullOrWhiteSpace(ncxPath))
+                    {
+                        var ncxPhysicalPath = EpubFileSystem.GetPhysicalPath(workDirectory, ncxPath);
+                        if (!File.Exists(ncxPhysicalPath))
+                        {
+                            result.Diagnostics.Add(DiagnosticMessage.Warning(
+                                "NCX_FILE_NOT_FOUND",
+                                $"The legacy NCX fallback '{ncxPath}' was declared but does not exist.",
+                                ncxPath));
+                        }
+                        else
+                        {
+                            var ncxDocument = await LoadXmlAsync(ncxPhysicalPath, ct);
+                            ncxFallbackProcessed = true;
+                            NormalizeNcx(workDirectory, ncxDocument, ncxPath, options, result);
+
+                            if (result.HasErrors) return result;
+                            if (result.NcxUpdated)
+                            {
+                                await SaveXmlAsync(ncxDocument, ncxPhysicalPath, ct);
+                            }
+                        }
                     }
                 }
                 else
@@ -116,9 +140,14 @@ namespace ShelfForge.Epub.Navigation
 
                 result.Completed = true;
                 var normalizedPath = useNavDocument ? result.NavDocumentPath : result.NcxPath;
+                var normalizedSources =
+                    useNavDocument
+                        ? ncxFallbackProcessed ? "EPUB 3 nav document and NCX fallback" : "EPUB 3 nav document"
+                        : "NCX";
+
                 result.Diagnostics.Add(DiagnosticMessage.Info(
                     "NAVIGATION_NORMALIZED",
-                    $"Normalized navigation with {result.NavigationEntryCount} entry/entries.",
+                    $"Normalized {normalizedSources} with {result.NavigationEntryCount} total entry/entries.",
                     normalizedPath));
 
                 return result;

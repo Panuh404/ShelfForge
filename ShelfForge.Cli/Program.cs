@@ -367,7 +367,8 @@ static CleanPipelineOptions CreateCleanPipelineOptions(string inputPath, string 
         NormalizeNavigation = !HasFlag(args, "--skip-navigation"),
         ValidateOutput = !HasFlag(args, "--no-validate"),
 
-        EpubCheckPath = GetStringOption(args, "--epubcheck", "epubcheck"),
+        EpubCheckPath = GetStringOption(args, "--epubcheck",
+            EpubCheckTool.BundledJarPath),
         JavaPath = GetStringOption(args, "--java", "java"),
         FailOnWarnings = HasFlag(args, "--fail-on-warnings"),
 
@@ -631,7 +632,7 @@ static async Task<int> ValidateCommandAsync(string[] args)
 
     var options = new EpubCheckOptions
     {
-        EpubCheckPath = GetStringOption(args, "--epubcheck", "epubcheck"),
+        EpubCheckPath = GetStringOption(args, "--epubcheck", EpubCheckTool.BundledJarPath),
         JavaPath = GetStringOption(args, "--java", "java"),
         FailOnWarnings = HasFlag(args, "--fail-on-warnings") || HasFlag(args, "--failonwarnings")
     };
@@ -811,12 +812,12 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  shelfforge analyze-content <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-css <file-or-folder>");
     AnsiConsole.WriteLine("  shelfforge inspect-navigation <file-or-folder>");
-    AnsiConsole.WriteLine("  shelfforge clean <input.epub> <output.epub> [--epubcheck <path>] [--java <path>] [--no-validate]");
-    AnsiConsole.WriteLine("  shelfforge clean-batch <input-folder> <output-folder> [--epubcheck <path>] [--java <path>] [--no-validate] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
+    AnsiConsole.WriteLine("  shelfforge clean <input.epub> <output.epub> [--epubcheck <override-path>] [--java <path>] [--no-validate]");
+    AnsiConsole.WriteLine("  shelfforge clean-batch <input-folder> <output-folder> [--epubcheck <override-path>] [--java <path>] [--no-validate] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
     AnsiConsole.WriteLine("  shelfforge normalize-navigation <input.epub> <output.epub> [--keep-labels] [--keep-play-order] [--keep-ids] [--remove-duplicates] [--remove-missing-targets]");
     AnsiConsole.WriteLine("  shelfforge repair-xhtml <input.epub> <output.epub> [--no-alt] [--no-blockquote] [--no-nav-anchors] [--keep-epub-type] [--keep-epub2-elements] [--keep-epub2-attributes] [--keep-broken-stylesheets] [--keep-invalid-hrefs] [--default-alt <text>]");
     AnsiConsole.WriteLine("  shelfforge normalize-css <input.epub> <output.epub> [--href Styles/shelfforge.css] [--inject-before]");
-    AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <path-to-epubcheck.jar-or-command>] [--java <java-command>] [--fail-on-warnings]");
+    AnsiConsole.WriteLine("  shelfforge validate <file-or-folder> [--epubcheck <override-path>] [--java <java-command>] [--fail-on-warnings]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover <input.epub> <output.epub> [--width 1600] [--height 2560] [--quality 90]");
     AnsiConsole.WriteLine("  shelfforge normalize-cover-batch <input-folder> <output-folder> [--width 1600] [--height 2560] [--quality 90] [--overwrite] [--no-recursive] [--flat] [--report <report.json>]");
     AnsiConsole.WriteLine();
@@ -825,12 +826,12 @@ static void PrintUsage()
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- analyze-content \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-css \"D:\\Books\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- inspect-navigation \"D:\\Books\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- clean \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck-5.3.0\\epubcheck.jar\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- clean-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\" --epubcheck \"C:\\Tools\\epubcheck-5.3.0\\epubcheck.jar\" --report \"D:\\Books\\Reports\\clean-report.json\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- clean \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- clean-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\" --report \"D:\\Books\\Reports\\clean-report.json\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-navigation \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-css \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- repair-xhtml \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
-    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\" --epubcheck \"C:\\Tools\\epubcheck\\epubcheck.jar\"");
+    AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- validate \"D:\\Books\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover \"D:\\Books\\Book.epub\" \"D:\\Books\\Clean\\Book.epub\"");
     AnsiConsole.WriteLine("  dotnet run --project ShelfForge.Cli -- normalize-cover-batch \"D:\\Books\\Input\" \"D:\\Books\\Output\"");
 }

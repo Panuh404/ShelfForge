@@ -1,4 +1,6 @@
-﻿namespace ShelfForge.Pipeline.Cleaning;
+﻿using ShelfForge.Validation.EpubCheck;
+
+namespace ShelfForge.Pipeline.Cleaning;
 
 public sealed class CleanPipelineOptions
 {
@@ -11,7 +13,7 @@ public sealed class CleanPipelineOptions
     public bool NormalizeNavigation { get; init; } = true;
     public bool ValidateOutput { get; init; } = true;
     
-    public string EpubCheckPath { get; init; } = "epubcheck";
+    public string EpubCheckPath { get; init; } = EpubCheckTool.BundledJarPath;
     public string JavaPath { get; init; } = "java";
     public bool FailOnWarnings { get; init; }
     

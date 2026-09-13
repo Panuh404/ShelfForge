@@ -114,7 +114,7 @@ namespace ShelfForge.Validation.EpubCheck
             {
                 result.Diagnostics.Add(DiagnosticMessage.Error(
                     "EPUBCHECK_JAR_NOT_FOUND",
-                    "The EPUBCheck jar file does not exist. Check the --epubcheck path.",
+                    "The EPUBCheck jar file could not be found. Rebuild ShelfForge or provide an explicit --epubcheck override.",
                     options.EpubCheckPath));
 
                 result.ErrorMessage = "EPUBCheck jar not found.";

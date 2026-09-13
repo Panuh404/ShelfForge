@@ -67,7 +67,7 @@ dotnet run --project ShelfForge.Cli -- analyze-content "D:\Books"
 
 dotnet run --project ShelfForge.Cli -- inspect-css "D:\Books\Book.epub"
 
-dotnet run --project ShelfForge.Cli -- validate "D:\Books\Book.epub" --epubcheck "C:\Tools\epubcheck-5.3.0\epubcheck.jar"
+dotnet run --project ShelfForge.Cli -- validate "D:\Books\Book.epub"
 
 dotnet run --project ShelfForge.Cli -- normalize-cover "D:\Books\Book.epub" "D:\Books\Clean\Book.epub"
 
@@ -95,7 +95,7 @@ dotnet run --project ShelfForge.Cli -- normalize-css "D:\Books\Output\Book - cov
 
 dotnet run --project ShelfForge.Cli -- repair-xhtml "D:\Books\Output\Book - cover-css.epub" "D:\Books\Output\Book - repaired.epub"
 
-dotnet run --project ShelfForge.Cli -- validate "D:\Books\Output\Book - repaired.epub" --epubcheck "C:\Tools\epubcheck-5.3.0\epubcheck.jar"
+dotnet run --project ShelfForge.Cli -- validate "D:\Books\Output\Book - repaired.epub"
 ```
 
 ## Project Structure
@@ -108,13 +108,16 @@ ShelfForge.Epub
   EPUB analysis, content analysis, CSS inspection, cover normalization, CSS normalization, XHTML repair, archive helpers, and future navigation/content normalization.
 
 ShelfForge.Validation
-  EPUBCheck integration and validation models.
+  EPUBCheck integration, bundled runtime, and validation models.
 
 ShelfForge.Cli
   Command-line interface.
 
 ShelfForge.Tests
   Unit and regression tests.
+  
+ShelfForge.ThirdParty
+  Vendored third-party runtime dependencies, including EPUBCheck.
 ```
 
 ## Status

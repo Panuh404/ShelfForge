@@ -15,11 +15,7 @@ namespace ShelfForge.Epub.Navigation
 
         public async Task<EpubNavigationAnalysisResult> AnalyzeAsync(string epubPath, CancellationToken ct = default)
         {
-            var result = new EpubNavigationAnalysisResult
-            {
-                FilePath = epubPath
-            };
-
+            var result = new EpubNavigationAnalysisResult { FilePath = epubPath };
             try
             {
                 if (string.IsNullOrWhiteSpace(epubPath))
@@ -65,8 +61,10 @@ namespace ShelfForge.Epub.Navigation
 
                 await AnalyzeNavDocumentAsync(archive, result, ct);
                 await AnalyzeNcxAsync(archive, result, ct);
+                
                 AnalyzeNavigationCoverage(archive, result);
-
+                CompareDualNavigationSources(result);
+                
                 result.Completed = true;
                 return result;
             }
@@ -314,10 +312,7 @@ namespace ShelfForge.Epub.Navigation
 
             var tocNav = document
                 .Descendants()
-                .FirstOrDefault(IsTocNavElement)
-                ?? document
-                    .Descendants()
-                    .FirstOrDefault(x => x.Name.LocalName == "nav");
+                .FirstOrDefault(IsTocNavElement);
 
             if (tocNav is null)
             {
@@ -360,8 +355,8 @@ namespace ShelfForge.Epub.Navigation
                 });
             }
 
-            result.NavDocumentEntryCount = result.Entries.Count(x =>
-                x.Source == EpubNavigationSource.NavDocument);
+            result.NavDocumentEntryCount = result.Entries.Count(x => x.Source == EpubNavigationSource.NavDocument);
+            result.NavDocumentAnalyzed = true;
         }
 
         private static async Task AnalyzeNcxAsync(ZipArchive archive, EpubNavigationAnalysisResult result, CancellationToken ct)
@@ -433,6 +428,7 @@ namespace ShelfForge.Epub.Navigation
             }
 
             result.NcxEntryCount = result.Entries.Count(x => x.Source == EpubNavigationSource.Ncx);
+            result.NcxAnalyzed = true;
         }
 
         private static void AnalyzeNavigationCoverage(ZipArchive archive, EpubNavigationAnalysisResult result)
@@ -506,6 +502,39 @@ namespace ShelfForge.Epub.Navigation
             }
         }
 
+        private static void CompareDualNavigationSources(EpubNavigationAnalysisResult result)
+        {
+            if (!result.CanCompareDualNavigation) return;
+
+            var navTargets = BuildNavigationComparisonMap(result.Entries.Where(x => x.Source == EpubNavigationSource.NavDocument));
+            var ncxTargets = BuildNavigationComparisonMap(result.Entries.Where(x => x.Source == EpubNavigationSource.Ncx));
+
+            result.DualNavigationCompared = true;
+            var sharedTargets = navTargets.Keys
+                .Intersect(ncxTargets.Keys, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            result.SharedNavigationTargetCount = sharedTargets.Count;
+            result.NavOnlyNavigationTargetCount = navTargets.Keys.Except(ncxTargets.Keys, StringComparer.OrdinalIgnoreCase).Count();
+            result.NcxOnlyNavigationTargetCount = ncxTargets.Keys.Except(navTargets.Keys, StringComparer.OrdinalIgnoreCase).Count();
+            result.SharedNavigationLabelMismatchCount = sharedTargets.Count(target => !navTargets[target].SetEquals(ncxTargets[target]));
+
+            var diagnosticCode = result.NavigationSourcesDiffer 
+                ? "DUAL_NAVIGATION_DIFFER"
+                : "DUAL_NAVIGATION_MATCH";
+
+            var message =result.NavigationSourcesDiffer
+                ? $"EPUB 3 nav and NCX differ: "
+                  + $"{result.SharedNavigationTargetCount} shared target(s), "
+                  + $"{result.NavOnlyNavigationTargetCount} nav-only target(s), "
+                  + $"{result.NcxOnlyNavigationTargetCount} NCX-only target(s), "
+                  + $"{result.SharedNavigationLabelMismatchCount} shared target label mismatch(es)."
+                : $"EPUB 3 nav and NCX contain "
+                  + $"{result.SharedNavigationTargetCount} matching target(s).";
+
+            result.Diagnostics.Add(DiagnosticMessage.Info(diagnosticCode, message, result.NavDocumentPath));
+        }
+        
         private static ResolvedNavigationTarget ResolveTarget(string sourceArchivePath, string href)
         {
             var fragmentIndex = href.IndexOf('#');
@@ -572,6 +601,25 @@ namespace ShelfForge.Epub.Navigation
         private static string NormalizeLabel(string value)
         {
             return string.Join(' ', value.Split( [' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        }
+        
+        private static Dictionary<string, HashSet<string>> BuildNavigationComparisonMap(IEnumerable<EpubNavigationEntry> entries)
+        {
+            var targets = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var entry in entries)
+            {
+                if (string.IsNullOrWhiteSpace(entry.TargetWithFragment)) continue;
+                if (!targets.TryGetValue(entry.TargetWithFragment, out var labels))
+                {
+                    labels = new HashSet<string>(StringComparer.Ordinal);
+                    targets.Add(entry.TargetWithFragment, labels);
+                }
+
+                labels.Add(NormalizeLabel(entry.Label));
+            }
+
+            return targets;
         }
 
         private sealed record ManifestItemInfo(string Id, string Href, string MediaType, string Properties, string ArchivePath);

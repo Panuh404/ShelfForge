@@ -14,6 +14,9 @@ namespace ShelfForge.Epub.Navigation
         public string? EpubVersion { get; set; }
         public string? NavDocumentPath { get; set; }
         public string? NcxPath { get; set; }
+        public bool NavDocumentAnalyzed { get; set; }
+        public bool NcxAnalyzed { get; set; }
+        
         public int ManifestItemCount { get; set; }
         public int SpineItemCount { get; set; }
         public int SpineContentDocumentCount { get; set; }
@@ -25,6 +28,15 @@ namespace ShelfForge.Epub.Navigation
         public int SpineItemsMissingFromNavigationCount { get; set; }
         public int NavigationEntriesOutsideSpineCount { get; set; }
         public int SpineItemsCoveredByNavigationCount { get; set; }
+        public bool DualNavigationCompared { get; set; }
+        public int SharedNavigationTargetCount { get; set; }
+        public int NavOnlyNavigationTargetCount { get; set; }
+        public int NcxOnlyNavigationTargetCount { get; set; }
+        public int SharedNavigationLabelMismatchCount { get; set; }
+
+        public bool CanCompareDualNavigation => HasNavDocument && HasNcx && NavDocumentAnalyzed && NcxAnalyzed;
+        public int DualNavigationDifferenceCount => NavOnlyNavigationTargetCount + NcxOnlyNavigationTargetCount + SharedNavigationLabelMismatchCount;
+        public bool NavigationSourcesDiffer => DualNavigationCompared && DualNavigationDifferenceCount > 0;
         public double DirectSpineNavigationCoveragePercent => SpineContentDocumentCount <= 0 ? 0 : SpineItemsCoveredByNavigationCount * 100.0 / SpineContentDocumentCount;
         public bool HasNavDocument => !string.IsNullOrWhiteSpace(NavDocumentPath);
         public bool HasNcx => !string.IsNullOrWhiteSpace(NcxPath);

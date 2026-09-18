@@ -1187,6 +1187,15 @@ static void PrintSingleNavigationAnalysisResult(EpubNavigationAnalysisResult res
     summary.AddRow("Duplicate Targets", result.DuplicateTargetCount.ToString());
     summary.AddRow("Spine Missing From Nav", result.SpineItemsMissingFromNavigationCount.ToString());
     summary.AddRow("Nav Entries Outside Spine", result.NavigationEntriesOutsideSpineCount.ToString());
+    
+    if (result.DualNavigationCompared)
+    {
+        summary.AddRow("Dual Nav Shared Targets", result.SharedNavigationTargetCount.ToString());
+        summary.AddRow("Dual Nav Only Targets", result.NavOnlyNavigationTargetCount.ToString());
+        summary.AddRow("Dual NCX Only Targets", result.NcxOnlyNavigationTargetCount.ToString());
+        summary.AddRow("Dual Label Mismatches", result.SharedNavigationLabelMismatchCount.ToString());
+        summary.AddRow("Dual Differences", result.DualNavigationDifferenceCount.ToString());    
+    }
 
     AnsiConsole.Write(summary);
 
@@ -1270,6 +1279,7 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
         .AddColumn("Coverage")
         .AddColumn("Missing")
         .AddColumn("Outside")
+        .AddColumn("Dual Δ")
         .AddColumn("File");
 
     foreach (var result in results)
@@ -1290,6 +1300,7 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
             FormatPercent(result.DirectSpineNavigationCoveragePercent),
             result.MissingTargetCount.ToString(),
             result.NavigationEntriesOutsideSpineCount.ToString(),
+            result.DualNavigationCompared ? result.DualNavigationDifferenceCount.ToString() : "-",
             Escape(Path.GetFileName(result.FilePath)));
     }
 
@@ -1300,6 +1311,37 @@ static void PrintNavigationDirectorySummary(List<EpubNavigationAnalysisResult> r
     AnsiConsole.MarkupLineInterpolated($"With toc.ncx: [green]{results.Count(x => x.HasNcx)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Missing targets: [yellow]{results.Sum(x => x.MissingTargetCount)}[/]");
     AnsiConsole.MarkupLineInterpolated($"Spine XHTML docs not directly referenced by navigation: [yellow]{results.Sum(x => x.SpineItemsMissingFromNavigationCount)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Dual navigation compared: [bold]{results.Count(x => x.DualNavigationCompared)}[/]");
+    AnsiConsole.MarkupLineInterpolated($"Dual navigation with differences: [yellow]{results.Count(x => x.NavigationSourcesDiffer)}[/]");
+    
+    var differingDualNavigation = results
+        .Where(x => x.NavigationSourcesDiffer)
+        .ToList();
+
+    if (differingDualNavigation.Count == 0) return;
+
+    AnsiConsole.WriteLine();
+    AnsiConsole.MarkupLine("[bold]Dual Navigation Differences[/]");
+
+    var differenceTable = new Table()
+        .Border(TableBorder.Rounded)
+        .AddColumn("Shared")
+        .AddColumn("Nav Only")
+        .AddColumn("NCX Only")
+        .AddColumn("Label Δ")
+        .AddColumn("File");
+
+    foreach (var result in differingDualNavigation)
+    {
+        differenceTable.AddRow(
+            result.SharedNavigationTargetCount.ToString(),
+            result.NavOnlyNavigationTargetCount.ToString(),
+            result.NcxOnlyNavigationTargetCount.ToString(),
+            result.SharedNavigationLabelMismatchCount.ToString(),
+            Escape(Path.GetFileName(result.FilePath)));
+    }
+
+    AnsiConsole.Write(differenceTable);
 }
 
 static void PrintCleanPipelineResult(CleanPipelineResult result)
